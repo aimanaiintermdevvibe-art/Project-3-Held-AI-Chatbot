@@ -47,7 +47,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-All 432 tests should pass. They use an in-memory stand-in, so they need neither the database nor Gemini.
+All 443 tests should pass. They use an in-memory stand-in, so they need neither the database nor Gemini.
 
 **4. Run.**
 
@@ -63,7 +63,7 @@ The service uses the Held app's tables (Prisma-managed) and creates none of its 
 
 | Table | Use | Access needed |
 | --- | --- | --- |
-| `ChatSession` | One row per chat. Holds the title, `sessionSummary`, `lastSummarizedMessageId`, `totalMessageCount`, and the user memory in `metadata` | select, insert, update, delete |
+| `ChatSession` | One row per chat. Holds the title, `sessionSummary`, `lastSummarizedMessageId`, `totalMessageCount`, the grief note a chat was started from (`griefNoteId`, unique) and the user memory in `metadata` | select, insert, update, delete |
 | `ChatMessage` | Every message and reply | select, insert, update, delete |
 | `User` | Signed-in users must exist here. This service never adds users. Role and relation pick the reply mode | select |
 | `UserDisease`, `Disease` | The conditions a user chose at onboarding, which pick the reply mode | select |
@@ -95,7 +95,18 @@ POST /agentic/run
 { "prompt": "I've been feeling stressed at work.", "session_id": "<leave out to start a new chat>" }
 ```
 
-To send a grief note the user wrote in the app, add `"isNote": true` (default `false`). Each note starts a new chat; the chat and the note's message are marked `isNote` in their `metadata`, and the agent replies to it as a grief companion (crisis language still takes the crisis path).
+To send a grief note the user wrote in the app, add `"isNote": true` (default `false`) and the note's id as `"griefNoteId"`. A note starts a new chat; the chat and the note's message are marked `isNote` in their `metadata`, and the agent replies to it as a grief companion (crisis language still takes the crisis path).
+
+**One chat per note.** With `griefNoteId`, the new chat is bound to the note (`ChatSession.griefNoteId`, returned as `session.grief_note_id`), and the note gets no second chat:
+
+| Case | Answer |
+| --- | --- |
+| The note has no chat yet | The chat is created and answered as usual |
+| The note already has a chat | `409` with `detail: {"code": "NOTE_CHAT_EXISTS", "session_id": "..."}`. No reply is written: open that chat instead |
+| The note is not the user's, or does not exist | `404` with `detail.code` `NOTE_NOT_FOUND` |
+| `griefNoteId` without `"isNote": true` | `422` |
+
+Two sends of the same note at once still make one chat: the database allows one chat per note, and the second send gets the 409. When a note's first reply fails, its chat is discarded, so the note can be sent again. Deleting the chat (Held's `DELETE /chat-sessions/:id`) also frees the note. Held's notes API returns each note's chat id, so the app usually opens the chat without asking this service. A note sent without `griefNoteId` starts a new chat every time, as before.
 
 The response is `{"response": "...", "session_id": "...", "session": {...}}`. Send the `session_id` with the next message to continue the chat.
 

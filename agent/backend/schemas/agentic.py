@@ -1,5 +1,5 @@
 from typing import Any, Dict, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class AgenticRunRequest(BaseModel):
@@ -15,6 +15,15 @@ class AgenticRunRequest(BaseModel):
     # True when prompt is a grief note the user wrote in the app and sent to the agent. A note always
     # starts a new chat, and the chat and the note's message are marked isNote in their metadata.
     isNote: bool = Field(default=False)
+    # The note's id ("GriefNote".id), sent with isNote. A note gets one chat: the first send creates
+    # it, and a later send answers 409 NOTE_CHAT_EXISTS with that chat's session_id.
+    griefNoteId: Optional[str] = Field(default=None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def _note_id_needs_is_note(self) -> "AgenticRunRequest":
+        if self.griefNoteId is not None and not self.isNote:
+            raise ValueError("griefNoteId is only allowed with isNote: true")
+        return self
 
 
 class AgenticRunResponse(BaseModel):

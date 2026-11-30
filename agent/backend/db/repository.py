@@ -31,7 +31,7 @@ NOW = "(now() AT TIME ZONE 'UTC')"  # the columns hold UTC
 MEMORY_KEY = "memory"  # the agent's own data inside "ChatSession".metadata (the user memory)
 SESSION_COLUMNS = """
     s.id, s."userId", s.title, s.status::text AS status, s.metadata, s."createdAt", s."updatedAt",
-    s."sessionSummary", s."lastSummarizedMessageId", s."totalMessageCount"
+    s."sessionSummary", s."lastSummarizedMessageId", s."totalMessageCount", s."griefNoteId"
 """
 
 def _key(value: Any) -> Optional[str]:
@@ -74,6 +74,7 @@ def _session_dict(row: Any) -> Dict[str, Any]:
         "session_summary": row["sessionSummary"],
         "last_summarized_message_id": row["lastSummarizedMessageId"],
         "total_message_count": int(row["totalMessageCount"] or 0),
+        "grief_note_id": row["griefNoteId"],
         "created_at": _iso(row["createdAt"]),
         "updated_at": _iso(row["updatedAt"]),
     }
@@ -100,27 +101,62 @@ def _set_memory(fields: str) -> str:
 
 async def create_chat_session(
     user_id: Optional[str] = None, title: str = "New Conversation", metadata: Optional[Dict[str, Any]] = None,
+    grief_note_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
+    """A new chat for the user, or None. With grief_note_id the chat is bound to that note: it is
+    created only when the note is the user's and has no chat yet ("griefNoteId" is unique, so of two
+    requests at once only one creates it; find_note_chat then gives the other the winner's id)."""
     pool = await get_db_pool()
     if not pool:
         return None
     if not user_id or not isinstance(user_id, str) or not user_id.strip():
         logger.warning("Refusing to create chat session for a missing user id.")
         return None
+    note_key = _key(grief_note_id) if grief_note_id is not None else None
+    if grief_note_id is not None and not note_key:
+        return None
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             f"""
-            INSERT INTO "ChatSession" AS s (id, "userId", title, status, metadata, "createdAt", "updatedAt")
-            SELECT $1, u.id, $2, 'ACTIVE', COALESCE($3::jsonb, '{{}}'::jsonb), {NOW}, {NOW}
-            FROM "User" u WHERE u.id = $4
+            INSERT INTO "ChatSession" AS s (id, "userId", title, status, metadata, "griefNoteId", "createdAt", "updatedAt")
+            SELECT $1, u.id, $2, 'ACTIVE', COALESCE($3::jsonb, '{{}}'::jsonb), $5, {NOW}, {NOW}
+            FROM "User" u
+            WHERE u.id = $4
+              AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM "GriefNote" g WHERE g.id = $5 AND g."userId" = u.id))
+            ON CONFLICT ("griefNoteId") DO NOTHING
             RETURNING {SESSION_COLUMNS}
             """,
-            str(uuid4()), title, json.dumps(metadata) if metadata else None, user_id.strip(),
+            str(uuid4()), title, json.dumps(metadata) if metadata else None, user_id.strip(), note_key,
         )
     if not row:
-        logger.warning("Refusing to create chat session for an unknown user id.")
+        if note_key:
+            logger.info("No chat created for note %s: it is not the user's or already has a chat.", note_key)
+        else:
+            logger.warning("Refusing to create chat session for an unknown user id.")
         return None
     return _session_dict(row)
+
+
+async def find_note_chat(user_id: str, grief_note_id: str) -> Optional[Dict[str, Any]]:
+    """Whether the user's grief note exists and which chat it has: None when the note is not
+    found or not the user's, otherwise {"session_id": the note's chat id or None}.
+    Raises RuntimeError when the database is unavailable."""
+    pool = await get_db_pool()
+    if not pool:
+        raise RuntimeError("Database is unavailable.")
+    note_key = _key(grief_note_id)
+    if not note_key or not user_id:
+        return None
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT g.id, s.id AS session_id
+            FROM "GriefNote" g LEFT JOIN "ChatSession" s ON s."griefNoteId" = g.id AND s."userId" = g."userId"
+            WHERE g.id = $1 AND g."userId" = $2
+            """,
+            note_key, user_id,
+        )
+    return {"session_id": row["session_id"]} if row else None
 
 
 async def get_chat_session(session_id: str, user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:

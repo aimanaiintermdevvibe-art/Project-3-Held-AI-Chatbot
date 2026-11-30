@@ -162,13 +162,44 @@ class _Chat:
     profile: dict | None = None  # the user's mode fields, kept with the chat (read once per chat)
 
 
+async def _find_note_chat(user_id: str, note_id: str) -> dict | None:
+    """The user's grief note and its chat (see repository.find_note_chat); 503 when the database
+    cannot say."""
+    try:
+        return await repository.find_note_chat(user_id, note_id)
+    except Exception as exc:
+        logger.warning("Could not look up the chat for note %s: %s", note_id, exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Could not start a conversation. Please try again.",
+        ) from exc
+
+
+def _note_chat_exists(session_id: str) -> HTTPException:
+    """409 for a note that already has a chat: the app opens session_id instead."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={"code": "NOTE_CHAT_EXISTS", "message": "This note already has a chat.", "session_id": session_id},
+    )
+
+
 async def _open_conversation(payload: AgenticRunRequest, principal: AccessTokenPayload) -> _Chat:
     """An existing chat: the session, its latest messages and the user memory, in one read.
     A new chat: the session is created, and recaps of the user's other recent chats are read."""
     req_session_id, _, meta_param = _extract_session_params(payload)
-    if payload.isNote:  # each grief note sent from the app starts its own chat
+    note_id = payload.griefNoteId
+    if payload.isNote:  # a grief note sent from the app starts its own chat
         req_session_id = None
         meta_param = {**(meta_param or {}), "isNote": True}
+    if note_id:  # one chat per note: an existing one is not answered again
+        found = await _find_note_chat(principal["user_id"], note_id)
+        if found is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "NOTE_NOT_FOUND", "message": "Grief note not found."},
+            )
+        if found["session_id"]:
+            raise _note_chat_exists(found["session_id"])
     owner_id = None if principal["role"] == "ADMIN" else principal["user_id"]
     if req_session_id:
         opened = await repository.open_chat(req_session_id, user_id=owner_id, recent=RECENT_MESSAGES)
@@ -181,8 +212,12 @@ async def _open_conversation(payload: AgenticRunRequest, principal: AccessTokenP
     excerpt = payload.prompt[:40].strip() + ("..." if len(payload.prompt) > 40 else "")
     session = await repository.create_chat_session(
         user_id=principal["user_id"], title=excerpt or "New Conversation",
-        metadata=_client_metadata(meta_param),
+        metadata=_client_metadata(meta_param), grief_note_id=note_id,
     )
+    if not session and note_id:  # another request for the same note created its chat first
+        found = await _find_note_chat(principal["user_id"], note_id)
+        if found and found["session_id"]:
+            raise _note_chat_exists(found["session_id"])
     if not session:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -194,9 +229,16 @@ async def _open_conversation(payload: AgenticRunRequest, principal: AccessTokenP
     )
 
 
+_NOTE_RESPONSES: dict = {
+    404: {"description": "griefNoteId is not one of the user's notes (`NOTE_NOT_FOUND`)."},
+    409: {"description": "The note already has a chat (`NOTE_CHAT_EXISTS`). `detail.session_id` is "
+                         "that chat: open it instead of sending the note again."},
+}
+
+
 @router.post(
     "/run", response_model=AgenticRunResponse, response_model_exclude_none=True,
-    dependencies=[Depends(require_auth)],
+    dependencies=[Depends(require_auth)], responses=_NOTE_RESPONSES,
 )
 async def run_agentic(payload: AgenticRunRequest, request: Request) -> AgenticRunResponse:
     principal: AccessTokenPayload = request.state.user
@@ -224,7 +266,7 @@ async def run_agentic(payload: AgenticRunRequest, request: Request) -> AgenticRu
     )
 
 
-@router.post("/stream", dependencies=[Depends(require_auth)])
+@router.post("/stream", dependencies=[Depends(require_auth)], responses=_NOTE_RESPONSES)
 async def stream_agentic(payload: AgenticRunRequest, request: Request) -> StreamingResponse:
     principal: AccessTokenPayload = request.state.user
     chat = await _open_conversation(payload, principal)

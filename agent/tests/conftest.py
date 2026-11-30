@@ -51,6 +51,7 @@ class FakeRepo:
         self.chat_profiles: dict[str, dict] = {}  # session id -> profile kept with the chat  # session id -> newest concern its check-in covered
         self.profiles: dict[str, dict] = {}  # onboarding answers by user id; none means "use Held's API"
         self.ops: list[str] = []  # chat-related database calls, in order
+        self.notes: dict[str, str] = {}  # grief note id -> its user id
 
     @staticmethod
     def _now() -> str:
@@ -60,15 +61,20 @@ class FakeRepo:
         role = self.users.get(user_id)
         return {"id": user_id, "role": role} if role else None
 
-    async def create_chat_session(self, user_id=None, title="New Conversation", metadata=None):
+    async def create_chat_session(self, user_id=None, title="New Conversation", metadata=None, grief_note_id=None):
         self.ops.append("create_chat_session")
         if user_id not in self.users:
+            return None
+        if grief_note_id is not None and (
+            self.notes.get(grief_note_id) != user_id  # not the user's note
+            or any(s["grief_note_id"] == grief_note_id for s in self.sessions.values())  # unique
+        ):
             return None
         sid = str(uuid4())
         self.sessions[sid] = {
             "id": sid, "user_id": user_id, "title": title, "status": "active",
             "metadata": metadata or {}, "session_summary": None,
-            "last_summarized_message_id": None, "total_message_count": 0,
+            "last_summarized_message_id": None, "total_message_count": 0, "grief_note_id": grief_note_id,
             "created_at": self._now(), "updated_at": self._now(),
         }
         self.messages[sid] = []
@@ -189,6 +195,13 @@ class FakeRepo:
         self.ops.append("mark_safety_check_in")
         self.check_ins[session_id] = raised_until
 
+    async def find_note_chat(self, user_id, grief_note_id):
+        self.ops.append("find_note_chat")
+        if self.notes.get(grief_note_id) != user_id:
+            return None
+        found = [sid for sid, s in self.sessions.items() if s["grief_note_id"] == grief_note_id]
+        return {"session_id": found[0] if found else None}
+
     async def delete_chat_session(self, session_id, user_id=None):
         self.ops.append("delete_chat_session")
         if not self._session(session_id, user_id):
@@ -215,7 +228,7 @@ def fake_repo(monkeypatch):
         "get_auth_user", "create_chat_session", "get_chat_session",
         "open_chat", "get_messages_after", "save_turn", "save_session_summary", "save_user_memory",
         "get_previous_conversations", "mark_safety_check_in", "get_user_memory", "search_past_conversations", "save_chat_profile",
-        "delete_chat_session", "ping_database", "get_user_profile",
+        "delete_chat_session", "ping_database", "get_user_profile", "find_note_chat",
     ):
         monkeypatch.setattr(repository, name, getattr(repo, name))
     return repo
