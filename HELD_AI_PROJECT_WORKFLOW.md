@@ -6,8 +6,8 @@ As of 2026-11-19
 
 Held AI is the Held app's support companion for mental health, caregiving and grief. Every message passes an instant safety check, up to four AI agents and a final safety review before the user sees a reply.
 
-- **Running:** the backend is Python (FastAPI) on Render, using the Held app's own PostgreSQL tables and a paid Gemini key. Every request needs a Held access token; guest mode is gone.
-- **Tested:** all 432 automated tests pass. Two safety audits by the developer (63 scenarios, two accounts) were fixed and re-run live.
+- **Running:** the backend is Python (FastAPI), using the Held app's own PostgreSQL tables and a paid Gemini key. The app reaches it at `https://agentapi.devvibe.com`. The Render copy (`held-ai.onrender.com`) has had no database since the testing Supabase was removed. Every request needs a Held access token; guest mode is gone.
+- **Tested:** all 443 automated tests pass. Two safety audits by the developer (63 scenarios, two accounts) were fixed and re-run live.
 - **Scope:** Held talks only about mental health, wellbeing, caregiving and grief, and declines anything else.
 
 ## Overall workflow
@@ -168,7 +168,7 @@ Agent 3 may call three read-only tools when the answer depends on the user's not
 
 ### A note sent from the app
 
-With `"isNote": true` the note starts its own chat, marked `isNote`, and gets a short grief companion's reply. Tools are off for that message. The mood reaches the agent only if the app writes it into the text; sending the note's ID instead is a proposed improvement.
+With `"isNote": true` the note starts its own chat, marked `isNote`, and gets a short grief companion's reply. With the note's `griefNoteId`, each note gets exactly one chat; sending it again returns `409 NOTE_CHAT_EXISTS` with that chat's ID. Tools are off for that message. The mood reaches the agent only if the app writes it into the text; sending the note's ID instead is a proposed improvement.
 
 Code: `agent/backend/grief/note_tools.py`, `agent/backend/db/grief_notes.py`
 

@@ -19,7 +19,7 @@ As of 2026-11-19
   stock sympathy lines, no assumed gender or details, ambiguous words asked about.
 - Token use per reply: stored in ChatMessage.metadata.usage; shown to the app only when
   SHOW_TOKEN_USAGE=true (off by default).
-- Tests: 432 passed.
+- Tests: 443 passed.
 
 2. SAFETY
 ---------
@@ -49,7 +49,9 @@ As of 2026-11-19
   most 4 calls per message. Note text is data, never instructions; crisis language in a note
   takes the crisis path. Dates are UTC. Logs never hold note text.
 - A note sent from the app with "isNote": true starts its own chat and gets a grief companion's
-  reply. Its mood reaches the agent only if the app writes it into the prompt.
+  reply. With "griefNoteId" each note gets one chat (ChatSession.griefNoteId, unique); sending it
+  again returns 409 NOTE_CHAT_EXISTS with that chat's session_id. Its mood reaches the agent only
+  if the app writes it into the prompt.
 
 4. HOW CONTEXT MEMORY WORKS
 ---------------------------
@@ -65,8 +67,10 @@ As of 2026-11-19
 
 5. DEPLOYMENT
 -------------
-- Render (https://held-ai.onrender.com): this repository's main branch, manual deploy. Uses the
-  testing Supabase database (Held app tables) and a paid Gemini key.
+- The app calls https://agentapi.devvibe.com (chat) and https://heldapi.devvibe.com/api (chat list,
+  notes).
+- Render (https://held-ai.onrender.com): this repository's main branch, manual deploy. Its database,
+  the testing Supabase, was removed on or before 2026-12-02, so it needs a new DATABASE_URL.
 - Render environment: DATABASE_URL, GEMINI_API_KEY, JWT_SECRET (the key of the Held backend that
   issues the tokens). HELD_API_BASE_URL may be empty. SHOW_TOKEN_USAGE and SHOW_API_DOCS off.
 - The private repository hashirflutter/held-ai-supabase holds the same code for local testing.

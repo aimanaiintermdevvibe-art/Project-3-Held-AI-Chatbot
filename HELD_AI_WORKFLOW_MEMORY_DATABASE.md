@@ -1,6 +1,6 @@
 # Held AI: Workflow, Memory and Database
 
-As of 2026-11-19. This repository (`Held-AI`, deployed on Render) and the private `held-ai-supabase` repository now hold the same code.
+As of 2026-12-02. This repository (`Held-AI`) and the private `held-ai-supabase` repository hold the same code. The app reaches the service at `https://agentapi.devvibe.com`.
 
 ## 1. Complete workflow
 

@@ -63,7 +63,7 @@ See [document/context.md](./document/context.md).
 - **Note tools:** in a chat, Agent 3 may call three read-only tools on the user's own notes: `recent_notes`, `note_by_date` and `mood_summary`.
   - The user comes only from the token, and arguments are validated and limited.
   - Note text is data, never instructions, and crisis language in a note takes the crisis path.
-- **Sending a note:** a note the app sends with `isNote: true` starts its own chat and gets a grief companion's reply.
+- **Sending a note:** a note the app sends with `isNote: true` starts its own chat and gets a grief companion's reply. With the note's `griefNoteId`, each note gets exactly one chat; sending it again returns `409` with that chat's ID.
 
 ### API
 
@@ -78,7 +78,8 @@ See [document/context.md](./document/context.md).
 | Google Gemini (`GEMINI_API_KEY`) | All four agents, chat titles and summaries. A paid key is needed in production |
 
 Deployments:
-- **Render:** runs this repository's `main` branch on the testing Supabase database (Held app tables). Deploys are manual.
+- **The app:** calls `https://agentapi.devvibe.com` for chat and `https://heldapi.devvibe.com/api` for the chat list and notes.
+- **Render** (`held-ai.onrender.com`): runs this repository's `main` branch, with manual deploys. Its database, the testing Supabase, was removed, so it needs a new `DATABASE_URL` if it is kept.
 - **Company LAN:** the private `held-ai-supabase` repository holds the same code and is used for local testing on the company database.
 
 ## What remains
@@ -113,7 +114,7 @@ Deployments:
 | [`agent/backend/grief/`](./agent/backend/grief/) | The grief note tools |
 | [`agent/backend/tools/`](./agent/backend/tools/) | The profile tool |
 | [`agent/backend/schemas/`](./agent/backend/schemas/) | Request and response models |
-| [`agent/tests/`](./agent/tests/) | 432 tests; they use an in-memory stand-in, so they need no database or Gemini |
+| [`agent/tests/`](./agent/tests/) | 443 tests; they use an in-memory stand-in, so they need no database or Gemini |
 | [`document/`](./document/) | API, memory and schema reference |
 
 ## Overall status

@@ -8,7 +8,8 @@ The Held AI Agent API answers chat messages with a four-agent Gemini pipeline an
 
 | Environment | URL |
 | :--- | :--- |
-| Production (Render) | `https://held-ai.onrender.com` |
+| Used by the app | `https://agentapi.devvibe.com` |
+| Render | `https://held-ai.onrender.com` (no database since the testing Supabase was removed, 2026-12-02) |
 | Local | `http://127.0.0.1:8000` (or the port you start it on) |
 
 Swagger is served at `/docs` only when `SHOW_API_DOCS=true`, for local testing. It is off on Render.
@@ -61,6 +62,7 @@ Authorization: Bearer <held_access_token>
 | `prompt` | string | Yes | 1 to 10,000 characters, trimmed |
 | `session_id` | string | No | The chat to continue. Leave it out to start a new chat |
 | `isNote` | boolean | No | Default `false`. `true` when `prompt` is a grief note the user wrote in the app (see below) |
+| `griefNoteId` | string | No | The note's id (`GriefNote.id`), only with `isNote: true`. Binds the new chat to the note |
 | `metadata` | object | No | Custom data stored on a new chat. The `memory` key is reserved and dropped |
 | `title` | string | No | Ignored: the AI names each new chat |
 | `user_id` | string | No | Ignored: the user comes from the token |
@@ -73,6 +75,7 @@ Any other field is rejected with `422`. A `422` says which field is wrong and wh
 With `"isNote": true` the agent replies to the note as a grief companion.
 
 - Each note starts its own new chat; a `session_id` is ignored.
+- **One chat per note:** with `griefNoteId`, the chat is bound to the note (`session.grief_note_id`). Sending the same note again returns `409` with `detail: {"code": "NOTE_CHAT_EXISTS", "session_id": "..."}` and writes no reply: open that chat instead. A note that is not the user's returns `404` `NOTE_NOT_FOUND`. If a note's first reply fails, its chat is discarded, so the note can be sent again.
 - The chat and the note's message are marked `"isNote": true` in their `metadata`.
 - Crisis language in the note still gets a crisis reply.
 - Follow-up messages in that chat are sent without `isNote`, with the chat's `session_id`.
@@ -154,8 +157,9 @@ The app lists chats, shows a chat's messages, and archives or deletes chats thro
 | Code | When |
 | :--- | :--- |
 | `401` | Token missing, invalid or expired, or the user is not in `User` (see [Authentication](#authentication)) |
-| `404` | The `session_id` sent is not one of the user's chats |
-| `422` | Invalid body: empty or over 10,000 characters, or an unknown field. The sent values are not echoed |
+| `404` | The `session_id` sent is not one of the user's chats, or the `griefNoteId` is not the user's note (`NOTE_NOT_FOUND`) |
+| `409` | The grief note already has a chat (`NOTE_CHAT_EXISTS`, with its `session_id`) |
+| `422` | Invalid body: empty or over 10,000 characters, an unknown field, or `griefNoteId` without `isNote`. The sent values are not echoed |
 | `429` | Gemini rate limit; the `Retry-After` header gives the wait (on the stream: the error event) |
 | `503` | The AI or the database is unavailable, or the token could not be checked |
 | `504` | The reply took longer than the time limit (240 seconds) |
