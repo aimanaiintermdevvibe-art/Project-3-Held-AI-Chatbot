@@ -7,7 +7,7 @@ As of 2026-11-19
 Held AI is the Held app's support companion for mental health, caregiving and grief. Every message passes an instant safety check, up to four AI agents and a final safety review before the user sees a reply.
 
 - **Running:** the backend is Python (FastAPI), using the Held app's own PostgreSQL tables and a paid Gemini key. The app reaches it at `https://agentapi.devvibe.com`. The Render copy (`held-ai.onrender.com`) has had no database since the testing Supabase was removed. Every request needs a Held access token; guest mode is gone.
-- **Tested:** all 443 automated tests pass. Two safety audits by the developer (63 scenarios, two accounts) were fixed and re-run live.
+- **Tested:** all 466 automated tests pass. Two safety audits by the developer (63 scenarios, two accounts) were fixed and re-run live.
 - **Scope:** Held talks only about mental health, wellbeing, caregiving and grief, and declines anything else.
 
 ## Overall workflow
@@ -241,11 +241,27 @@ Agent 4 works with a light touch. It repairs only these:
 - unsafe content, including lethal amounts;
 - support numbers that are not on the verified list.
 
-It keeps the warmth and the formatting.
+It keeps the warmth and the formatting, and it never removes the writer's statement that it is an AI, not a doctor or therapist, when the user asked it to take that role, diagnose or prescribe.
 
-### Natural openings
+### Natural openings and varied replies
 
-Code reads the first sentence of each draft. If it echoes the user ("It sounds like..."), sounds like an article, or (outside a crisis) starts with a set phrase, Agent 3 is asked for one rewrite. The second draft goes on either way, so this check never blocks a reply.
+Replies used to follow one template: an opening with an -ing phrase ("Waking up heavy..."), a tip, and a question at the end. Agent 3 is now told to open in different ways, to choose the shape each message needs (sometimes a short reply, sometimes one idea, sometimes no advice), and to end most replies on a statement.
+
+Code checks each draft and asks Agent 3 for one rewrite, with everything that needs changing at once, when:
+
+- the opening echoes the user ("It sounds like...") or sounds like an article;
+- outside a crisis, it opens with a set phrase ("I'm so sorry to hear...");
+- outside a crisis, it opens with an -ing phrase and the previous reply in the chat did too;
+- outside a crisis, it ends with a question and the previous reply did too (the user has just answered one).
+
+The second draft goes on either way, so these checks never block a reply. Measured on 2026-12-04 with real Gemini over 18 replies:
+
+| Check | Before | After |
+| --- | --- | --- |
+| Opens with an -ing phrase | 13 | 3 |
+| Ends with a question | 17 | 9 |
+| Ends with a question right after the user answered one | 3 of 4 | 0 of 2 |
+| Extra rewrites for style | 0 | 1 |
 
 Code: `agent/backend/ai_wrapper/agents/agent3_empathy_synthesizer/openings.py`
 

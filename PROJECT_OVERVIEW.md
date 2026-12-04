@@ -114,7 +114,7 @@ Deployments:
 | [`agent/backend/grief/`](./agent/backend/grief/) | The grief note tools |
 | [`agent/backend/tools/`](./agent/backend/tools/) | The profile tool |
 | [`agent/backend/schemas/`](./agent/backend/schemas/) | Request and response models |
-| [`agent/tests/`](./agent/tests/) | 443 tests; they use an in-memory stand-in, so they need no database or Gemini |
+| [`agent/tests/`](./agent/tests/) | 466 tests; they use an in-memory stand-in, so they need no database or Gemini |
 | [`document/`](./document/) | API, memory and schema reference |
 
 ## Overall status

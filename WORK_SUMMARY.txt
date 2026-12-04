@@ -19,7 +19,7 @@ As of 2026-11-19
   stock sympathy lines, no assumed gender or details, ambiguous words asked about.
 - Token use per reply: stored in ChatMessage.metadata.usage; shown to the app only when
   SHOW_TOKEN_USAGE=true (off by default).
-- Tests: 443 passed.
+- Tests: 466 passed.
 
 2. SAFETY
 ---------
