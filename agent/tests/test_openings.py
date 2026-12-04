@@ -1,6 +1,11 @@
 import pytest
 
-from backend.ai_wrapper.agents.agent3_empathy_synthesizer.openings import has_mirroring_opening, has_stock_opening
+from backend.ai_wrapper.agents.agent3_empathy_synthesizer.openings import (
+    ends_with_question,
+    has_gerund_opening,
+    has_mirroring_opening,
+    has_stock_opening,
+)
 
 ECHOES = [
     "It sounds like you're carrying a lot right now.",
@@ -83,3 +88,41 @@ def test_stock_sympathy_openings_are_flagged(text):
 @pytest.mark.parametrize("text", SPECIFIC + ECHOES)
 def test_specific_openings_are_not_stock(text):
     assert not has_stock_opening(text)
+
+
+GERUND_OPENINGS = [
+    "Waking up heavy and bone-tired makes the whole day feel twice as hard.",
+    "**Carrying that kind of weight** is exhausting.",
+    "Losing your job and your marriage in the same month is brutal.",
+    "Feeling numb on sertraline is miserable.",
+    "Being the one who always remembers is lonely.",
+]
+NOT_GERUND_OPENINGS = [
+    "Nothing about this is simple.",
+    "Mornings seem to be the worst of it.",
+    "That is huge news.",
+    "Something shifted for you this week.",
+    "Four nights in a row, straight after covering extra hours: no wonder you're dreading it.",
+    "Your brain picks the worst time to hit high gear.",
+]
+
+
+@pytest.mark.parametrize("text", GERUND_OPENINGS)
+def test_ing_openings_are_noticed(text):
+    assert has_gerund_opening(text)
+
+
+@pytest.mark.parametrize("text", NOT_GERUND_OPENINGS + [""])
+def test_other_openings_are_not_ing_openings(text):
+    assert not has_gerund_opening(text)
+
+
+@pytest.mark.parametrize("text, asks", [
+    ("**What feels heaviest today?**", True),
+    ("That helps.\n\n**Want to try it tonight?** ", True),
+    ("Be proud of the work you've done.", False),
+    ("You earned this. **Enjoy Monday.**", False),
+    ("", False),
+])
+def test_a_closing_question_is_noticed(text, asks):
+    assert ends_with_question(text) is asks

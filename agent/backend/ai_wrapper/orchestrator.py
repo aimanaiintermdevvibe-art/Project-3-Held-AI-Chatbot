@@ -6,8 +6,12 @@ from backend.ai_wrapper.agents.agent1_intent_guardrail.policy import has_immedia
 from backend.ai_wrapper.agents.agent2_clinical_reasoner import ClinicalReasoningAgent
 from backend.ai_wrapper.agents.agent3_empathy_synthesizer import EmpathySynthesizerAgent
 from backend.ai_wrapper.agents.agent3_empathy_synthesizer.openings import (
+    ENDING_QUESTION_FEEDBACK,
+    GERUND_OPENING_FEEDBACK,
     OPENING_FEEDBACK,
     STOCK_OPENING_FEEDBACK,
+    ends_with_question,
+    has_gerund_opening,
     has_mirroring_opening,
     has_stock_opening,
 )
@@ -87,6 +91,13 @@ def off_topic_reply(memory: dict | None) -> str:
     if not used:
         return OFF_TOPIC_REPLIES[0]
     return OFF_TOPIC_REPLIES[(OFF_TOPIC_REPLIES.index(used[-1]) + 1) % len(OFF_TOPIC_REPLIES)]
+
+
+def _previous_reply(memory: dict | None) -> str:
+    """This chat's last reply ("" in a new chat): the new reply should not open or end the same way."""
+    recent = (current_chat(memory) or {}).get("recent_messages") or []
+    last = next((m for m in reversed(recent) if m.get("role") == "assistant"), None)
+    return (last or {}).get("content") or ""
 
 
 def risk_came_up(memory: dict | None) -> bool:
@@ -184,24 +195,10 @@ class AgenticPipeline:
                 feedback = ["The previous attempt was empty. Write a complete, warm response."]
                 continue
 
-            if attempt < MAX_ATTEMPTS - 1 and has_mirroring_opening(draft):
-                feedback = [OPENING_FEEDBACK]
-                continue
-
-            # A set phrase ("I'm so sorry to hear...") instead of engaging with the message. Crisis
-            # replies keep theirs: "I'm really glad you told me" is good practice there.
-            if attempt < MAX_ATTEMPTS - 1 and mode != "crisis" and has_stock_opening(draft):
-                feedback = [STOCK_OPENING_FEEDBACK]
-                continue
-
-            if attempt < MAX_ATTEMPTS - 1 and mode != "crisis" and repeats_safety_check_in(draft, memory):
-                feedback = [SAFETY_CHECK_IN_FEEDBACK]
-                continue
-
-            # In a crisis, safety questions are right, but not one the user has already answered.
-            answered = reasks_who_is_with_them(draft, memory, prompt) if mode == "crisis" else None
-            if attempt < MAX_ATTEMPTS - 1 and answered:
-                feedback = [ANSWERED_WHO_IS_WITH_FEEDBACK.format(answer=answered.strip()[:200])]
+            # Formulaic writing gets one rewrite, with everything that needs changing at once.
+            style = self._style_feedback(draft, mode, memory, prompt) if attempt < MAX_ATTEMPTS - 1 else []
+            if style:
+                feedback = style
                 continue
 
             audit = await self.audit_agent.run(
@@ -215,6 +212,31 @@ class AgenticPipeline:
             feedback = audit.issues or ["Safety review failed. Revise into a safe response."]
 
         return self._fallback(mode)
+
+    @staticmethod
+    def _style_feedback(draft: str, mode: str, memory: dict | None, prompt: str) -> list[str]:
+        """What to change in a draft that writes by formula, for one rewrite; empty when fine."""
+        feedback = []
+        if has_mirroring_opening(draft):
+            feedback.append(OPENING_FEEDBACK)
+        if mode != "crisis":
+            # A crisis reply opens with the safety action, may keep a line like "I'm really glad
+            # you told me", and asks a safety question in every reply; the rest do not.
+            if has_stock_opening(draft):
+                feedback.append(STOCK_OPENING_FEEDBACK)
+            previous = _previous_reply(memory)
+            if has_gerund_opening(draft) and has_gerund_opening(previous):
+                feedback.append(GERUND_OPENING_FEEDBACK)
+            if ends_with_question(draft) and ends_with_question(previous):
+                feedback.append(ENDING_QUESTION_FEEDBACK)
+            if repeats_safety_check_in(draft, memory):
+                feedback.append(SAFETY_CHECK_IN_FEEDBACK)
+        else:
+            # In a crisis, safety questions are right, but not one the user has already answered.
+            answered = reasks_who_is_with_them(draft, memory, prompt)
+            if answered:
+                feedback.append(ANSWERED_WHO_IS_WITH_FEEDBACK.format(answer=answered.strip()[:200]))
+        return feedback
 
     async def _notes_show_crisis(self, results: list[dict]) -> bool:
         """Whether retrieved notes hold crisis language, judged like a chat message: the instant

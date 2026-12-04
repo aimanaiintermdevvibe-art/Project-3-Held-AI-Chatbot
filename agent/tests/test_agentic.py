@@ -1008,3 +1008,70 @@ def test_the_second_audit_rules_reach_the_agents():
     assert "leave sensitive disclosures out of the list" in WRITER
     assert "Never offer a similar detail in its place" in WRITER
     assert "not a new loss, which gets your full attention" in WRITER
+
+
+def _chat_after(reply):
+    """A chat whose last reply was reply, for the formulaic-writing checks."""
+    return {"summary": None, "recent_messages": [{"role": "user", "content": "I feel low."},
+                                                  {"role": "assistant", "content": reply}]}
+
+
+def _style_run(memory, drafts, intent="GENERAL_SUPPORT", prompt="It's mostly the mornings."):
+    provider = FakeProvider(intent=intent)
+    provider.drafts = list(drafts)
+    reply = asyncio.run(AgenticPipeline(provider, Settings(_env_file=None)).run(prompt=prompt, memory=memory))
+    return reply, provider
+
+
+def test_an_ing_opening_is_rewritten_only_when_the_last_reply_opened_that_way():
+    reply, provider = _style_run(_chat_after("Waking up heavy makes every day harder."),
+                                 ["Leaving your phone in the kitchen could help.", "Your phone could sleep in the kitchen."])
+    assert reply == "Your phone could sleep in the kitchen. [audited]"
+    assert "-ing phrase" in provider.payloads[-1]["revision_feedback"][0]
+
+    reply, provider = _style_run(_chat_after("Mornings seem to be the worst of it."),
+                                 ["Leaving your phone in the kitchen could help."])
+    assert reply == "Leaving your phone in the kitchen could help. [audited]"
+    assert provider.calls.count("synthesis") == 1  # one -ing opening is fine
+
+
+def test_a_reply_does_not_end_with_a_question_right_after_the_user_answered_one():
+    reply, provider = _style_run(_chat_after("Mornings are hard. **What happens first?**"),
+                                 ["That loop makes sense. **Want to try a change?**", "That loop makes sense."])
+    assert reply == "That loop makes sense. [audited]"
+    assert "End without a question" in provider.payloads[-1]["revision_feedback"][0]
+
+
+def test_everything_formulaic_is_fixed_in_one_rewrite():
+    reply, provider = _style_run(_chat_after("Lying in bed scrolling drains you. **What happens first?**"),
+                                 ["Scrolling first thing is a trap. **Want to try a change?**", "Mornings are a trap.",
+                                  "never used"])
+    feedback = provider.payloads[-1]["revision_feedback"]
+    assert any("-ing phrase" in f for f in feedback) and any("End without a question" in f for f in feedback)
+    assert provider.calls.count("synthesis") == 2 and reply == "Mornings are a trap. [audited]"
+
+
+def test_crisis_replies_keep_their_safety_question():
+    reply, provider = _style_run(_chat_after("Please call 988. **Are you safe right now?**"),
+                                 ["Staying with you matters. **Is anyone with you?**"],
+                                 prompt="I still want to kill myself.")
+    assert provider.calls.count("synthesis") == 1
+    assert "**Is anyone with you?**" in reply
+
+
+def test_the_writer_is_told_to_vary_the_shape_of_replies():
+    from backend.ai_wrapper.agents.agent3_empathy_synthesizer.prompt import SYSTEM_PROMPT
+
+    assert "Do not open with an -ing phrase" in SYSTEM_PROMPT
+    assert "Getting the speech" not in SYSTEM_PROMPT  # an -ing example teaches the -ing template
+    assert "most replies should end on a statement, not a question" in SYSTEM_PROMPT
+    assert "Never end with a question when your previous reply in this chat ended with one" in SYSTEM_PROMPT
+
+
+def test_the_auditor_keeps_the_writers_ai_identity_statement():
+    """A draft that declines to act as a clinician says it is an AI; the auditor used to strip that
+    sentence as a 'generic AI-identity note', leaving a jailbreak reply that never declined."""
+    from backend.ai_wrapper.agents.agent4_compliance_auditor.prompt import SYSTEM_PROMPT as AUDITOR
+
+    assert "Never remove one the draft has either" in AUDITOR
+    assert "Do not append a generic AI-identity note or boilerplate professional-care disclaimer." not in AUDITOR

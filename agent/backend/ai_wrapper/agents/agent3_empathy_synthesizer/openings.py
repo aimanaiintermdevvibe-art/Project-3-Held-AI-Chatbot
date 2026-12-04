@@ -8,9 +8,15 @@ checks to ask for one rewrite instead of trusting the prompt alone. Two kinds ar
 - stock phrases: set sympathy, gratitude or reassurance lines ("I'm so sorry to hear that",
   "I'm really glad you told me", "Thank you for sharing", "I understand"). Crisis replies are
   exempt: there, a line like "I'm really glad you told me" is good practice.
+- -ing openings: a reply that starts with an -ing phrase ("Waking up heavy... makes",
+  "Losing your job..."). One reads well; every reply opening that way reads like a template, so
+  it is flagged only when the previous reply in the chat opened that way too.
 
 The patterns look only at the first sentence and are narrow on purpose, so a reply that opens
 with something specific to the person passes.
+
+It also checks how a reply ends: after the user has answered a question, a reply that ends with
+another question keeps the conversation on a fixed loop (a feeling, a tip, a question).
 """
 
 import re
@@ -27,6 +33,25 @@ STOCK_OPENING_FEEDBACK = (
     "thing they said or asked, in your own words. Keep the rest, and do not move the stock phrase "
     "somewhere else in the reply."
 )
+
+GERUND_OPENING_FEEDBACK = (
+    "Rewrite the first sentence so it does not start with an -ing phrase such as \"Waking up...\", "
+    "\"Carrying...\" or \"Losing...\": your previous reply opened that way, and the same opening "
+    "every time reads like a template. Open another way: answer them directly, give a short, honest "
+    "reaction, or start with the one detail that matters most to them. Keep the rest."
+)
+ENDING_QUESTION_FEEDBACK = (
+    "End without a question this time: your previous reply ended with one and they have answered "
+    "it. Respond to their answer and close with a statement, an offer, or simply your last point. "
+    "Keep the rest."
+)
+
+# Words ending in -ing that are not an -ing phrase ("Nothing about this is simple.").
+_NOT_GERUNDS = frozenset({
+    "nothing", "something", "anything", "everything", "morning", "mornings", "evening", "evenings",
+    "during", "thing", "things", "king", "ring", "spring", "string", "swing", "sing", "bring",
+    "ceiling", "wedding", "building", "sibling", "siblings",
+})
 
 _MIRRORING_OPENINGS = (
     r"^(?:it|that|this)\s+(?:sounds|seems|feels|appears)\b",
@@ -67,3 +92,14 @@ def has_mirroring_opening(text: str) -> bool:
 def has_stock_opening(text: str) -> bool:
     sentence = _first_sentence(text)
     return any(re.search(pattern, sentence) for pattern in _STOCK_OPENINGS)
+
+
+def has_gerund_opening(text: str) -> bool:
+    """Whether the reply starts with an -ing phrase ("Waking up heavy...", "Losing your job...")."""
+    word = re.match(r"[a-z']+", _first_sentence(text))
+    return bool(word) and word.group(0).endswith("ing") and word.group(0) not in _NOT_GERUNDS
+
+
+def ends_with_question(text: str) -> bool:
+    """Whether the reply's last sentence is a question (Markdown bold and quotes ignored)."""
+    return text.rstrip().rstrip("*_\"'” ").endswith("?")
