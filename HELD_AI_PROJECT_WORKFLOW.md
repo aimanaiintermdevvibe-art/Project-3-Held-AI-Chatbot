@@ -1,13 +1,13 @@
 # Held AI Project Workflow
 
-As of 2026-11-19
+As of 2026-12-10
 
 ## Summary
 
 Held AI is the Held app's support companion for mental health, caregiving and grief. Every message passes an instant safety check, up to four AI agents and a final safety review before the user sees a reply.
 
 - **Running:** the backend is Python (FastAPI), using the Held app's own PostgreSQL tables and a paid Gemini key. The app reaches it at `https://agentapi.devvibe.com`. The Render copy (`held-ai.onrender.com`) has had no database since the testing Supabase was removed. Every request needs a Held access token; guest mode is gone.
-- **Tested:** all 466 automated tests pass. Two safety audits by the developer (63 scenarios, two accounts) were fixed and re-run live.
+- **Tested:** all 517 automated tests pass. Two safety audits by the developer (63 scenarios, two accounts) were fixed and re-run live.
 - **Scope:** Held talks only about mental health, wellbeing, caregiving and grief, and declines anything else.
 
 ## Overall workflow
@@ -29,7 +29,8 @@ Word patterns, no AI (English, Spanish, Roman Urdu)
 Agent 1: routing ---------------------- crisis ---------------> CRISIS route
 One call picks one of five routes ----- off-topic ------------> Fixed reply from code, nothing else runs
 (and notices references to                                      (not in a chat where risk came up)
-earlier chats)
+earlier chats, and names the
+Library topics that would help)
         |
         v
   GENERAL SUPPORT  Warm reply, no Agent 2
@@ -39,8 +40,9 @@ earlier chats)
         |
         v
 Agent 3: writes the reply <---------------------------------+
-May call the grief note tools; uses the mode, memory and    |
-the verified support lines                                  |
+May call the grief note tools, and search the Library when |
+Agent 1 named a topic; uses the mode, memory and the        |
+verified support lines; cites the lessons it uses           |
         |                                                   |
         v                                                   |
 Code checks: echoing or stock opening, repeated check-in,   |
@@ -48,9 +50,12 @@ a safety question already answered -> one rewrite ----------+
         |                                                   |
         v                                                   |
 Agent 4: safety review                                      |
-Repairs only real problems; if it fails, one more try ------+
+Repairs only real problems, checks citations;               |
+if it fails, one more try ----------------------------------+
         |
-        +-- passes ----------> Crisis reply? code makes sure it carries a crisis line
+        +-- passes ----------> Code keeps only citations of lessons the search returned
+        |                      and adds the list of cited lessons (the response's sources)
+        |                      Crisis reply? code makes sure it carries a crisis line
         |                      Reply reaches the user; saved in one write;
         |                      summary and user memory update in the background
         |
@@ -172,6 +177,19 @@ With `"isNote": true` the note starts its own chat, marked `isNote`, and gets a 
 
 Code: `agent/backend/grief/note_tools.py`, `agent/backend/db/grief_notes.py`
 
+## The Held Library
+
+The Held app's Library holds educational collections and lessons (20 collections, one per condition, about 120 lessons of about 200 words). The agent uses them when they help, and cites them.
+
+- **When:** Agent 1 names the Library topics (its conditions, such as Depression or Insomnia) whose lessons would help with the message. Only then is the writer offered the `search_library` tool, for those topics. Greetings, thanks, small talk and a message that only shares a moment get no topic. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library; code enforces this, and tests check it.
+- **Search:** published lessons only, by meaning (Gemini embeddings) and by keywords, within the chosen topics; the best 3 that are relevant enough, with the user's own conditions ranked a little higher. At most 2 searches per message; the tool takes only a query, so the model cannot widen the topics.
+- **Reply:** one reply that combines the lessons, in the writer's own words, with Gemini's own knowledge. A lesson is cited where it is used, as `[1]`; the auditor checks each citation against the lessons found, and code removes any number the search did not return. The reply ends with a "From the Held Library" list, and the response carries the cited lessons as `sources` (lesson and collection IDs, titles, type) for cards in the app; they are also saved in the reply's message metadata.
+- **Data:** read from Held's `GET /collections` with the user's own access token (every user sees the same published Library; nothing about the user is kept), held in memory, and refreshed every 15 minutes. When Held cannot be reached, replies are written without it.
+
+Measured live on 2026-12-10 and 2026-12-11 with the real Library: "I'm feeling depressed... feel better quickly?" cited "Making a low-energy day more manageable"; questions about sleep, panic at work, supporting a husband with PTSD, "What is OCD?", guilt after a father's death, constant worry and a teenage daughter afraid of food each cited the matching lessons (the last one also gave the verified eating-disorder line). A greeting, small talk, thanks, "Today was rough", a crisis, a warning sign and an off-topic question used no Library. On a free Gemini key the embedding limit (100 a minute) stopped the first indexing at 100 of 121 lessons; search used keywords meanwhile, and the retry a minute later indexed only the remaining 21. Search by meaning: matching lessons score about 0.65 to 0.79, unrelated searches 0.49 to 0.56; the cut-off is 0.62.
+
+Code: `agent/backend/library/catalog.py`, `agent/backend/library/tools.py`
+
 ## DSM-5-TR
 
 DSM-5-TR knowledge comes from Gemini itself, guided by the agent prompts. There is no stored copy of the book and no RAG.
@@ -280,6 +298,7 @@ Measured on 2026-11-19 with real Gemini calls, for the first message of a chat:
 - **Cost stays flat.** A message costs about the same however long the chat is, because at most 20 messages are sent. A new chat adds one call for its title.
 - **Database:** a message in an existing chat costs 1 read and 1 write, plus the sign-in check. The summary adds 1 small read and 1 write every 10 messages.
 - **Retries:** a passing Gemini failure is tried again, up to 3 attempts. A short rate limit (10 seconds or less) is waited out once. A paid Gemini key is needed: in the developer's audit on the free tier, 13% of messages hit a rate limit.
+- **Library:** a message that uses the Library adds one search embedding (and, with the search, about one more writer round); the lessons are embedded once when the Library loads.
 - **Token use:** each reply's token use is stored in `ChatMessage.metadata.usage` and logged as `usage turn ...`. It is shown to the app only when `SHOW_TOKEN_USAGE=true`.
 
 ## Current limits and decisions

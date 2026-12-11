@@ -1,6 +1,6 @@
 # Held AI Chatbot: Project Overview
 
-As of 2026-11-19.
+As of 2026-12-10.
 
 ## Executive summary
 
@@ -65,6 +65,15 @@ See [document/context.md](./document/context.md).
   - Note text is data, never instructions, and crisis language in a note takes the crisis path.
 - **Sending a note:** a note the app sends with `isNote: true` starts its own chat and gets a grief companion's reply. With the note's `griefNoteId`, each note gets exactly one chat; sending it again returns `409` with that chat's ID.
 
+### Held Library
+
+Replies can draw on the Held app's Library (20 collections, about 120 short lessons, one collection per condition) and cite the lessons they use. For "I'm feeling depressed. What can I do to feel better quickly?", the reply mixes the lesson "Making a low-energy day more manageable" with Gemini's own knowledge and cites it.
+
+- **When:** Agent 1 names the Library topics (its conditions, such as Depression or Insomnia) whose lessons would help with the message. Only then is the writer offered the `search_library` tool, for those topics. Greetings, thanks, small talk and a message that only shares a moment get no topic. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library; code enforces this, and tests check it.
+- **Search:** published lessons only, by meaning (Gemini embeddings) and by keywords, within the chosen topics; the best 3 that are relevant enough, with the user's own conditions ranked a little higher. At most 2 searches per message; the tool takes only a query, so the model cannot widen the topics.
+- **Reply:** one reply that combines the lessons, in the writer's own words, with Gemini's own knowledge. A lesson is cited where it is used, as `[1]`; the auditor checks each citation against the lessons found, and code removes any number the search did not return. The reply ends with a "From the Held Library" list, and the response carries the cited lessons as `sources` (lesson and collection IDs, titles, type) for cards in the app; they are also saved in the reply's message metadata.
+- **Data:** read from Held's `GET /collections` with the user's own access token (every user sees the same published Library; nothing about the user is kept), held in memory, and refreshed every 15 minutes. When Held cannot be reached, replies are written without it.
+
 ### API
 
 `POST /agentic/run` (JSON) and `POST /agentic/stream` (server-sent events), and public health checks. The app's chat list and history come from Held's own API (`/chat-sessions`). See [document/api.md](./document/api.md).
@@ -75,7 +84,8 @@ See [document/context.md](./document/context.md).
 | :--- | :--- |
 | Held PostgreSQL (`DATABASE_URL`) | Writes `ChatSession` and `ChatMessage`; reads `User`, `UserDisease`, `Disease`, `GriefNote` and `Mood`. Creates no tables and never adds users. See [document/scheme.md](./document/scheme.md) |
 | Held API (`HELD_API_BASE_URL`) | Confirms a token that `JWT_SECRET` cannot verify, and is the profile fallback |
-| Google Gemini (`GEMINI_API_KEY`) | All four agents, chat titles and summaries. A paid key is needed in production |
+| Held API (`LIBRARY_API_URL`, default `https://heldapi.devvibe.com/api`) | The app's Library (`GET /collections`), read with the user's own token |
+| Google Gemini (`GEMINI_API_KEY`) | All four agents, chat titles and summaries, and the embeddings for searching the Library. A paid key is needed in production |
 
 Deployments:
 - **The app:** calls `https://agentapi.devvibe.com` for chat and `https://heldapi.devvibe.com/api` for the chat list and notes.
@@ -94,6 +104,7 @@ Deployments:
 ### App work (Flutter)
 
 - Treat a stream event with `status` as an error: show it, offer Retry, and keep the user's text.
+- Show a reply's `sources` as lesson cards that open the lesson, then set `LIBRARY_SOURCES_IN_REPLY=false` so the list is not also at the end of the text.
 - A "What Held remembers" screen to view, delete or turn off memory (needs new endpoints).
 - An app lock or PIN before chat opens.
 
@@ -112,9 +123,10 @@ Deployments:
 | [`agent/backend/core/`](./agent/backend/core/) | Settings and Held token authentication |
 | [`agent/backend/db/`](./agent/backend/db/) | Connection pool and queries on the Held tables |
 | [`agent/backend/grief/`](./agent/backend/grief/) | The grief note tools |
+| [`agent/backend/library/`](./agent/backend/library/) | The Held Library: loading, search, the `search_library` tool and citations |
 | [`agent/backend/tools/`](./agent/backend/tools/) | The profile tool |
 | [`agent/backend/schemas/`](./agent/backend/schemas/) | Request and response models |
-| [`agent/tests/`](./agent/tests/) | 466 tests; they use an in-memory stand-in, so they need no database or Gemini |
+| [`agent/tests/`](./agent/tests/) | 517 tests; they use an in-memory stand-in, so they need no database or Gemini |
 | [`document/`](./document/) | API, memory and schema reference |
 
 ## Overall status
@@ -128,6 +140,7 @@ Deployments:
 | Chat summary, user memory and earlier-chat recall | Done |
 | Four reply modes from the Held profile | Done |
 | Grief note tools and notes sent from the app | Done |
+| Held Library in replies, with citations and `sources` | Done in the backend; lesson cards are app work |
 | Support lines for other countries | Not yet |
 | Memory screen, app lock, stream error handling in the app | App work, not started |
 | Diagnosis or prescribing | Not offered, by design |

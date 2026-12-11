@@ -1,5 +1,5 @@
 HELD AI CHATBOT - WORK SUMMARY
-As of 2026-11-19
+As of 2026-12-10
 ==================================================
 
 1. WHAT IS BUILT
@@ -19,7 +19,8 @@ As of 2026-11-19
   stock sympathy lines, no assumed gender or details, ambiguous words asked about.
 - Token use per reply: stored in ChatMessage.metadata.usage; shown to the app only when
   SHOW_TOKEN_USAGE=true (off by default).
-- Tests: 466 passed.
+- Held Library: replies can use the app's own lessons and cite them (see 4).
+- Tests: 517 passed.
 
 2. SAFETY
 ---------
@@ -53,7 +54,21 @@ As of 2026-11-19
   again returns 409 NOTE_CHAT_EXISTS with that chat's session_id. Its mood reaches the agent only
   if the app writes it into the prompt.
 
-4. HOW CONTEXT MEMORY WORKS
+4. HELD LIBRARY
+---------------
+- The app's Library: 20 collections (one per condition), about 120 lessons of about 200 words,
+  read from Held's GET /collections with the user's own token, kept in memory, refreshed every
+  15 minutes. Nothing about the user is kept.
+- Agent 1 names the Library topics whose lessons would help (Depression, Insomnia...). Only then
+  may Agent 3 call search_library for those topics. Never for a crisis, an off-topic message, a
+  message that may show risk or a grief note sent from the app; greetings and thanks get none.
+- Search: published lessons, by meaning (Gemini embeddings) and keywords; the best 3 that are
+  relevant enough; the user's own conditions rank a little higher; at most 2 searches.
+- Reply: lessons in its own words plus Gemini's own knowledge, citing each lesson used as [1].
+  Agent 4 checks citations; code keeps only lessons the search returned, ends the reply with
+  "From the Held Library", and returns them as `sources` (run, stream done, message metadata).
+
+5. HOW CONTEXT MEMORY WORKS
 ---------------------------
 - Same chat: the latest 20 messages, plus a rolling summary (up to 250 words) of older ones,
   updated in the background every 10 messages.
@@ -65,7 +80,7 @@ As of 2026-11-19
 - Memory is referred to tentatively; a "what do you remember" list leaves out abuse, suicidal
   thoughts and self-harm.
 
-5. DEPLOYMENT
+6. DEPLOYMENT
 -------------
 - The app calls https://agentapi.devvibe.com (chat) and https://heldapi.devvibe.com/api (chat list,
   notes).
@@ -75,7 +90,7 @@ As of 2026-11-19
   issues the tokens). HELD_API_BASE_URL may be empty. SHOW_TOKEN_USAGE and SHOW_API_DOCS off.
 - The private repository hashirflutter/held-ai-supabase holds the same code for local testing.
 
-6. HOW TO RUN
+7. HOW TO RUN
 -------------
   Settings: copy agent/.env.example to agent/.env (or .env at the root) and fill it in.
   Install:  cd agent ; ..\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
@@ -85,8 +100,8 @@ As of 2026-11-19
   Swagger:  set SHOW_API_DOCS=true, then open http://127.0.0.1:8000/docs and Authorize with a Held
             access token (tokens last 15 minutes).
 
-7. STILL TO DO
+8. STILL TO DO
 --------------
 - Clinician review of crisis replies; support lines for other countries.
-- App (Flutter): show stream error events with Retry; a "What Held remembers" screen; app lock.
+- App (Flutter): show `sources` as lesson cards (then LIBRARY_SOURCES_IN_REPLY=false); show stream error events with Retry; a "What Held remembers" screen; app lock.
 - Rotate the credentials shared during testing; add per-user rate limiting; a full-text index.

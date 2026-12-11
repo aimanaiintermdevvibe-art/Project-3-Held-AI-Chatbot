@@ -1,8 +1,8 @@
 # Held AI Agent API
 
-As of 2026-11-19.
+As of 2026-12-10.
 
-The Held AI Agent API answers chat messages with a four-agent Gemini pipeline and saves each conversation in the Held app's own PostgreSQL tables (`ChatSession`, `ChatMessage`).
+The Held AI Agent API answers chat messages with a four-agent Gemini pipeline and saves each conversation in the Held app's own PostgreSQL tables (`ChatSession`, `ChatMessage`). Replies can draw on the app's Library and cite its lessons (see [The Held Library in replies](#the-held-library-in-replies)).
 
 ## Base URLs
 
@@ -98,11 +98,12 @@ With `"isNote": true` the agent replies to the note as a grief companion.
     "total_message_count": 2,
     "created_at": "2026-11-19T10:00:00.123000+00:00",
     "updated_at": "2026-11-19T10:00:05.456000+00:00"
-  }
+  },
+  "sources": []
 }
 ```
 
-Times are UTC, in ISO 8601 with a `+00:00` offset. The reply is Markdown: short paragraphs, `**bold**` questions and labels, `-` bullets and `1.` steps. When `SHOW_TOKEN_USAGE=true` the response also has `usage` (the reply's token counts and estimated cost); it is off by default.
+`sources` lists the Library lessons the reply cites, and is `[]` when it cites none (see [The Held Library in replies](#the-held-library-in-replies)). Times are UTC, in ISO 8601 with a `+00:00` offset. The reply is Markdown: short paragraphs, `**bold**` questions and labels, `-` bullets and `1.` steps. When `SHOW_TOKEN_USAGE=true` the response also has `usage` (the reply's token counts and estimated cost); it is off by default.
 
 ### `POST /agentic/stream`
 
@@ -115,12 +116,12 @@ data: {"text": "A week like that leaves "}
 
 data: {"text": "very little room to breathe..."}
 
-data: {"done": true, "sessionId": "6f0c...", "session_id": "6f0c...", "session": {...}}
+data: {"done": true, "sessionId": "6f0c...", "session_id": "6f0c...", "session": {...}, "sources": []}
 ```
 
 1. **First event:** the chat's ID, before any text. For a new chat the title is a placeholder.
 2. **`text` events:** the reply, in order. Join them to get the full text.
-3. **`done` event:** the chat with its AI-written title (and `usage` when `SHOW_TOKEN_USAGE=true`).
+3. **`done` event:** the chat with its AI-written title, the reply's `sources` (the Library lessons it cites, often `[]`), and `usage` when `SHOW_TOKEN_USAGE=true`.
 
 **Error event.** When no reply can be written, for example during a Gemini rate limit or outage, there are no `text` events. One error event is sent instead and the stream ends:
 
@@ -142,7 +143,7 @@ The app should treat any event with `status` as an error: show `detail`, offer R
 The app lists chats, shows a chat's messages, and archives or deletes chats through Held's own API (`/chat-sessions`), which reads the same `ChatSession` and `ChatMessage` rows. This service only answers messages.
 
 - **Continuing a chat:** send its `session_id` with the next message to `/agentic/run` or `/agentic/stream`.
-- **Message metadata:** a grief note's message has `"isNote": true`, and a reply has its token use under `usage`. Held's API returns this `metadata` as stored, so the token use reaches the app there whatever `SHOW_TOKEN_USAGE` says.
+- **Message metadata:** a grief note's message has `"isNote": true`, and a reply has its token use under `usage` and, when it cites the Library, its `sources` (as in the response), so the app can show the lesson cards again when it reloads a chat. Held's API returns this `metadata` as stored, so the token use reaches the app there whatever `SHOW_TOKEN_USAGE` says.
 - **The chat's own `metadata`** holds this service's hidden memory; Held's API does not return it.
 
 ## Health
@@ -150,7 +151,7 @@ The app lists chats, shows a chat's messages, and archives or deletes chats thro
 | Endpoint | Response |
 | :--- | :--- |
 | `GET /` | `{"status": "ok", "app_name": "Held AI Agent API"}` |
-| `GET /agentic/health` | `{"status": "ok", "app_name": "...", "database": {"connected": true}}`. Always `200`; when the database does not answer within 5 seconds, `status` is `degraded` and `connected` is `false` |
+| `GET /agentic/health` | `{"status": "ok", "app_name": "...", "database": {"connected": true}, "library": {"loaded": true}}`. Always `200`; when the database does not answer within 5 seconds, `status` is `degraded` and `connected` is `false`. `library.loaded` is `false` until the first chat message after a restart has loaded the Library |
 
 ## Errors
 
@@ -167,6 +168,48 @@ The app lists chats, shows a chat's messages, and archives or deletes chats thro
 ## Grief notes in chat
 
 The writer agent can read the user's own grief notes during a chat, with three read-only tools: `recent_notes`, `note_by_date` and `mood_summary`. They are bound to the token's user and take no user ID, so no one can read another user's notes. The app does not call them; the agent decides when a question needs the notes, for example "how has my last month been?".
+
+## The Held Library in replies
+
+The Held app's Library (its educational collections and lessons) is part of the agent's knowledge. For a message such as "I'm feeling depressed. What can I do to feel better quickly?", the writer searches the Library, writes one reply that combines the matching lessons with its own knowledge, and cites the lessons it used.
+
+- **When it is used:** the router names the Library topics that fit the message, chosen from the Library's own conditions (Depression, Insomnia, Panic Disorder and so on). Only then can the writer search, within those topics. Greetings, thanks, small talk and messages that only share a moment get no search. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library.
+- **Search:** published lessons only, by meaning and by keywords; the best 3 that are relevant enough. Lessons for the user's own conditions rank a little higher.
+- **Citations:** a cited lesson is marked in the text with its number, such as `[1]`. The auditor checks each citation against the lessons found, and code removes any number the search did not return. The reply ends with the list of cited lessons:
+
+```text
+Picking one small task, like a shower or a short walk, can be enough for today [1].
+
+**From the Held Library**
+
+- [1] Making a low-energy day more manageable (Understanding depression)
+```
+
+- **`sources`:** the same lessons, for cards in the app (in the `/run` response, the stream's `done` event, and the reply's message `metadata`):
+
+```json
+"sources": [
+  {
+    "ref": 1,
+    "lessonId": "6d1f...",
+    "collectionId": "a2c4...",
+    "title": "Making a low-energy day more manageable",
+    "collectionTitle": "Understanding depression",
+    "type": "ARTICLE"
+  }
+]
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `ref` | The number in the text, `[1]`, `[2]`... in order of first use |
+| `lessonId`, `collectionId` | The lesson and its collection: open it with Held's `GET /collections/{collectionId}` |
+| `title`, `collectionTitle` | For the card |
+| `type` | `ARTICLE` or `VIDEO` |
+
+Once the app shows `sources` as cards, set `LIBRARY_SOURCES_IN_REPLY=false` so the list is not also at the end of the text.
+
+**Where the Library comes from.** The agent reads it from Held's `GET /collections` with the user's own access token (every user sees the same published Library; nothing about the user is kept). It is loaded by the first chat message after a restart, kept in memory, and refreshed every 15 minutes in the background. When Held cannot be reached, replies are written without it.
 
 ## Memory
 
@@ -185,5 +228,8 @@ More detail: [context.md](./context.md). Tables: [scheme.md](./scheme.md).
 | `JWT_SECRET` | The key Held signs access tokens with |
 | `HELD_API_BASE_URL` | Held API, to confirm a token signed with another key and as the profile fallback. Can be empty when `JWT_SECRET` is set |
 | `SUPPORT_COUNTRY` | Country of the crisis lines replies give. Default `US` |
+| `LIBRARY_API_URL` | The Held API the Library is read from. Default `https://heldapi.devvibe.com/api`; empty turns the Library off |
+| `LIBRARY_SOURCES_IN_REPLY` | `true` lists the cited lessons at the end of the reply. Default `true`; set `false` once the app shows `sources` as cards |
+| `GEMINI_EMBEDDING_MODEL` | Model for searching the Library by meaning. Default `gemini-embedding-001` |
 | `SHOW_TOKEN_USAGE` | `true` shows token use to the app. Default `false` |
 | `SHOW_API_DOCS` | `true` serves Swagger at `/docs`. Default `false` |

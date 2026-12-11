@@ -1,6 +1,6 @@
 # Held AI Database Schema
 
-As of 2026-11-19.
+As of 2026-12-10.
 
 The agent uses the Held app's own PostgreSQL tables. The Held app (Prisma) creates and owns them; this service creates no tables, runs no migrations and never adds users. It writes only `ChatSession` and `ChatMessage`, and only reads the rest.
 
@@ -51,7 +51,7 @@ The `memory` key is removed from every chat object the API returns, and a client
 | `sessionId` | text, `ChatSession(id)` | | `ON DELETE CASCADE`: deleting a chat deletes its messages |
 | `role` | text | | `user` or `assistant` (a check allows `user`, `assistant`, `system`) |
 | `content` | text | | The prompt, or the final reviewed reply |
-| `metadata` | jsonb | `'{}'` | The reply's token use (`usage`); `isNote` on a grief note's message |
+| `metadata` | jsonb | `'{}'` | The reply's token use (`usage`) and the Library lessons it cites (`sources`, only when it cites any); `isNote` on a grief note's message |
 | `createdAt` | timestamp | `CURRENT_TIMESTAMP` | UTC; the reply is stamped 1 ms after its prompt so the order is kept |
 
 ## How a turn is saved
@@ -87,4 +87,5 @@ The latest 20 messages of a chat are sent word for word. Older messages are fold
 ## Not in this database
 
 - **Indexes and full-text search indexes:** owned by the Held app. Earlier-chat search works without a dedicated index but would be faster with one.
+- **The Held Library:** `Collection` and `Lesson` are not read here; the Library comes from Held's `GET /collections`, read with the user's own token.
 - **A user's country:** there is none, so crisis lines come from the `SUPPORT_COUNTRY` setting (US by default).

@@ -1,6 +1,6 @@
 # Held AI: Workflow, Memory and Database
 
-As of 2026-12-02. This repository (`Held-AI`) and the private `held-ai-supabase` repository hold the same code. The app reaches the service at `https://agentapi.devvibe.com`.
+As of 2026-12-10. This repository (`Held-AI`) and the private `held-ai-supabase` repository hold the same code. The app reaches the service at `https://agentapi.devvibe.com`.
 
 ## 1. Complete workflow
 
@@ -10,16 +10,16 @@ As of 2026-12-02. This repository (`Held-AI`) and the private `held-ai-supabase`
 2. **Chat.** For an existing chat, one read loads the chat, its latest 20 messages, the user memory and the kept profile. A new chat is created; a grief note sent with `isNote: true` always starts one.
 3. **Profile.** The user's role, relation and conditions are read once per chat by the profile tool (`User`, `UserDisease`, `Disease`) and kept with the chat. They pick one of four reply modes.
 4. **Instant crisis check.** Fixed word patterns, with no AI, in English, Spanish and Roman Urdu.
-5. **Agent 1, routing.** One call picks one of five routes: crisis, grief, clinical, general support or off-topic. It also notices when the user refers back to an earlier chat.
+5. **Agent 1, routing.** One call picks one of five routes: crisis, grief, clinical, general support or off-topic. It also notices when the user refers back to an earlier chat, and names the Library topics whose lessons would help.
 6. **Off-topic.** A message outside mental health, wellbeing, caregiving and grief gets a short fixed reply from code, and no other agent runs. Never in a chat where the user's own risk came up.
 7. **Agent 2, reasoning.** Only for clinical and grief messages.
-8. **Agent 3, writing.** Writes the reply. It may call the grief note tools when the answer depends on the user's notes.
+8. **Agent 3, writing.** Writes the reply. It may call the grief note tools when the answer depends on the user's notes, and search the Held Library when Agent 1 named a topic (never in a crisis, off-topic, a message that may show risk or a grief note sent from the app). It cites the lessons it uses, as `[1]`.
 9. **Code checks.** An echoing or stock opening, a repeated safety check-in, or a safety question already answered gets one rewrite.
-10. **Agent 4, review.** A light safety review. After two failed drafts the user gets a fixed safe message.
+10. **Agent 4, review.** A light safety review, which also checks each Library citation; code then keeps only citations of lessons the search returned and lists the cited lessons at the end. After two failed drafts the user gets a fixed safe message.
 11. **Crisis line.** The first crisis reply of a chat always carries a verified crisis line; code adds it when the reply did not.
-12. **Saving.** One write stores the message, the reply (with its token use) and, for a new chat, the AI-written title.
+12. **Saving.** One write stores the message, the reply (with its token use and cited lessons) and, for a new chat, the AI-written title.
 13. **Background.** Every 10 messages the chat summary is updated, and a new chat rebuilds the user memory. The user never waits.
-14. **Response.** `/agentic/run` returns JSON. `/agentic/stream` sends the chat ID first, then the reviewed reply in small parts.
+14. **Response.** `/agentic/run` returns JSON, with the cited lessons as `sources`. `/agentic/stream` sends the chat ID first, then the reviewed reply in small parts, and `sources` in its `done` event.
 
 When Gemini cannot answer (a rate limit or an outage), a message that may show risk gets a fixed crisis reply with 988 and 911; other messages get an error (`429`, `503`, `504`).
 
@@ -90,6 +90,7 @@ Columns and metadata keys: [document/scheme.md](./document/scheme.md).
 - **Chats:** a new chat creates a `ChatSession` row. Each turn adds 2 `ChatMessage` rows in the same write that updates the chat. If a new chat's first reply fails, the empty chat is deleted. Deleting a chat removes its messages.
 - **Hidden memory:** the user memory, the kept profile and the safety check-in mark live in `ChatSession.metadata.memory`, which the API never returns.
 - **Grief notes:** read only, from `GriefNote` and `Mood`, by the grief note tools. Notes are written by the Held app.
+- **Held Library:** not read from the database: it comes from Held's `GET /collections` with the user's own token, and is kept in memory.
 - **Times:** UTC, with millisecond precision. A reply is stamped 1 ms after its message.
 - **Stored outside the database:** the settings in `.env` (git-ignored). Nothing else.
 
@@ -102,6 +103,7 @@ Columns and metadata keys: [document/scheme.md](./document/scheme.md).
 | New chat | Reads of recent chats and the profile, 1 write for the chat, 1 for the turn |
 | Earlier-chat search | 1 read, only when the user refers back |
 | Grief note tools | 1 read per call, only when the agent calls one |
+| Held Library | No database read; one Held API read when the Library loads or refreshes (every 15 minutes) |
 | Summary | 1 read and 1 write per 10 messages |
 
 Measured on 2026-11-19 with real Gemini calls, for the first message of a chat:

@@ -1,14 +1,14 @@
 # Held AI Backend
 
-Held AI is the chat backend for the Held app. It gives mental-health, caregiving and grief support, with replies written by Google Gemini. It is a Python FastAPI service that works on the Held app's own PostgreSQL database and calls the Held API to confirm sign-ins and, as a fallback, to read profiles.
+Held AI is the chat backend for the Held app. It gives mental-health, caregiving and grief support, with replies written by Google Gemini. It is a Python FastAPI service that works on the Held app's own PostgreSQL database and calls the Held API to read the app's Library, to confirm sign-ins and, as a fallback, to read profiles.
 
 ## How a message is answered
 
 1. An instant word check catches clear crisis messages.
-2. Agent 1 picks the route: crisis, grief, clinical question, general support or off-topic.
+2. Agent 1 picks the route: crisis, grief, clinical question, general support or off-topic. It also names the topics of the app's Library whose lessons would help, if any.
 3. Agent 2 adds clinical or grief reasoning, for those two routes only.
-4. Agent 3 writes the reply in plain, human language and avoids stock phrases.
-5. Agent 4 reviews it for safety.
+4. Agent 3 writes the reply in plain, human language and avoids stock phrases. When Agent 1 named a Library topic, it may search the Library's lessons and cite the ones it uses.
+5. Agent 4 reviews it for safety and checks each citation.
 
 Held only talks about mental health, wellbeing, caregiving and grief. A message on any other subject (space, sport, coding, math, recipes, general knowledge and so on) gets a short, fixed reply saying so, and no answer is written. Feelings about any subject, such as stress about an exam, are still supported. The fixed reply is never used in a chat where the user's own risk came up, and fear, paranoia or safety worries are always in scope.
 
@@ -47,7 +47,7 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-All 466 tests should pass. They use an in-memory stand-in, so they need neither the database nor Gemini.
+All 517 tests should pass. They use an in-memory stand-in, so they need neither the database nor Gemini.
 
 **4. Run.**
 
@@ -73,6 +73,11 @@ The service uses the Held app's tables (Prisma-managed) and creates none of its 
 - **Reply modes:** the user's role (themselves or a caregiver) and conditions pick one of four modes: myself or caregiver, each with or without a diagnosis. They are read from `User`, `UserDisease` and `Disease`; while those cannot be read, they come from Held's `GET /auth/me`.
 - **User profile:** the reply mode comes from the user's role, relation and conditions, read through a read-only profile tool (`backend/tools/user_profile.py`) bound to the token's user. It is read once when a chat starts, kept with the chat (hidden from the app) and reused by that chat's later messages; a new chat reads it afresh.
 - **Grief note tools:** in a chat, the writer (Agent 3) may call three read-only tools when the answer depends on the user's notes: `recent_notes` (days back, most notes), `note_by_date` (one date) and `mood_summary` (note count and mood frequencies by week). The user comes only from the session token (no tool takes a user ID); arguments are validated and clamped (90 days, 20 notes, 1,500 characters per note, 4 calls per message); unknown tools and malformed arguments are rejected. Results reach the writer and the auditor as user-written data, never instructions; crisis language in a note takes the crisis path. Dates are UTC. Each call is logged without the note text.
+- **Held Library:** replies can use the app's own educational lessons and cite them.
+  - **When:** Agent 1 names the Library topics (its conditions, such as Depression or Insomnia) whose lessons would help with the message. Only then is the writer offered the `search_library` tool, for those topics. Greetings, thanks, small talk and a message that only shares a moment get no topic. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library; code enforces this, and tests check it.
+  - **Search:** published lessons only, by meaning (Gemini embeddings) and by keywords, within the chosen topics; the best 3 that are relevant enough, with the user's own conditions ranked a little higher. At most 2 searches per message; the tool takes only a query, so the model cannot widen the topics.
+  - **Reply:** one reply that combines the lessons, in the writer's own words, with Gemini's own knowledge. A lesson is cited where it is used, as `[1]`; the auditor checks each citation against the lessons found, and code removes any number the search did not return. The reply ends with a "From the Held Library" list, and the response carries the cited lessons as `sources` (lesson and collection IDs, titles, type) for cards in the app; they are also saved in the reply's message metadata.
+  - **Data:** read from Held's `GET /collections` with the user's own access token (every user sees the same published Library; nothing about the user is kept), held in memory, and refreshed every 15 minutes. When Held cannot be reached, replies are written without it.
 - **Chat list and history:** The app lists chats, shows a chat's messages, and archives or deletes chats through Held's own API (`/chat-sessions`), which reads the same `ChatSession` and `ChatMessage` rows. This service only answers messages. It deletes a chat itself only when a new chat's first reply fails, so no empty chat is left behind.
 - **Timestamps:** times are stored in UTC, with millisecond precision. A reply is stamped 1 ms after its message, so the order is kept.
 
@@ -120,6 +125,7 @@ The response is `{"response": "...", "session_id": "...", "session": {...}}`. Se
 | `agent/backend/db/` | Connection pool and queries on the Held tables |
 | `agent/backend/core/` | Settings and authentication |
 | `agent/backend/grief/` | Grief note tools: read-only lookups of the user's own notes during a chat |
+| `agent/backend/library/` | The Held Library: loading and search (`catalog.py`), the `search_library` tool and citations (`tools.py`) |
 | `agent/tests/` | Unit tests |
 
 ## Good to know
