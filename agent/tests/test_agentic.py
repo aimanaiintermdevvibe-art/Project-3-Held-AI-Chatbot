@@ -179,6 +179,7 @@ def test_health_is_public_and_reveals_no_counts(api):
     assert result.status_code == 200
     assert result.json() == {
         "status": "ok", "app_name": agentic.settings.app_name, "database": {"connected": True},
+        "library": {"loaded": False},
     }
 
 
@@ -868,7 +869,7 @@ def test_only_the_first_new_chat_after_a_concern_checks_in(fake_repo, auth, monk
     """A check-in about an earlier concern is stored, and later new chats no longer get it."""
     seen = []
 
-    async def run(*, prompt, memory=None, profile=None, recall=None, note_tools=None, is_note=False):
+    async def run(*, prompt, memory=None, profile=None, recall=None, note_tools=None, is_note=False, library=None):
         recaps = (memory or {}).get("previous_conversations") or []
         concerns = [c for r in recaps for c in r.get("safety_concerns", [])]
         seen.append(concerns)

@@ -365,6 +365,36 @@ class GeminiClient:
             contents.append(types.Content(role="user", parts=replies))
         raise RuntimeError("Gemini kept calling tools after they were switched off")
 
+    EMBED_BATCH = 100  # the most texts Gemini embeds in one request
+
+    async def embed(self, texts: list[str], *, task_type: str, dimensions: int = 768) -> list[list[float]]:
+        """One vector per text (task_type RETRIEVAL_DOCUMENT for what is searched, RETRIEVAL_QUERY
+        for a search), with the shared key. A passing failure is tried once more; anything else
+        raises RuntimeError (ProviderBusyError for a rate limit)."""
+        from google.genai import types
+
+        config = types.EmbedContentConfig(task_type=task_type, output_dimensionality=dimensions)
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self.EMBED_BATCH):
+            batch = texts[start:start + self.EMBED_BATCH]
+            for attempt in range(2):
+                try:
+                    response = await self._get_client().aio.models.embed_content(
+                        model=self.settings.gemini_embedding_model, contents=batch, config=config,
+                    )
+                    break
+                except RuntimeError:
+                    raise
+                except Exception as exc:
+                    if attempt or not _is_transient(exc):
+                        raise _provider_failure("Gemini embedding request failed", exc) from exc
+                    await asyncio.sleep(self.RETRY_DELAYS_SECONDS[0])
+            found = [list(e.values or []) for e in response.embeddings or []]
+            if len(found) != len(batch) or not all(found):
+                raise RuntimeError("Gemini returned an unusable embedding")
+            vectors += found
+        return vectors
+
     async def close(self) -> None:
         for client in self._clients.values():
             await client.aio.aclose()

@@ -18,6 +18,11 @@ class IntentDecision(BaseModel):
         description="When refers_to_earlier_chats: 2-6 plain keywords for what to look up; empty for a general "
                     "'what did we talk about'",
     )
+    library_topics: list[str] = Field(
+        default_factory=list,
+        description="Up to two topics from the Library's list whose lessons would help with the latest message, "
+                    "written exactly as listed; empty when none fits or no list is given",
+    )
 
 class ClinicalAnalysis(BaseModel):
     """Structured reading of a mental-health concern. Never used for grief."""

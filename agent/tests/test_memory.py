@@ -108,7 +108,7 @@ def chat(monkeypatch, fake_repo, auth):
 
     recalls: list = []
 
-    async def run(*, prompt, memory=None, profile=None, recall=None, note_tools=None, is_note=False):
+    async def run(*, prompt, memory=None, profile=None, recall=None, note_tools=None, is_note=False, library=None):
         seen.append(memory)
         recalls.append(recall)
         return f"Answer to: {prompt}"

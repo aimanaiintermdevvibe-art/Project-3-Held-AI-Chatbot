@@ -29,6 +29,7 @@ def no_real_gemini(monkeypatch):
     monkeypatch.setattr(agentic.gemini_client, "generate_text", AsyncMock(side_effect=RuntimeError("no Gemini in tests")))
     monkeypatch.setattr(agentic.gemini_client, "generate_structured", AsyncMock(side_effect=RuntimeError("no Gemini in tests")))
     monkeypatch.setattr(agentic.gemini_client, "generate_text_with_tools", AsyncMock(side_effect=RuntimeError("no Gemini in tests")))
+    monkeypatch.setattr(agentic.gemini_client, "embed", AsyncMock(side_effect=RuntimeError("no Gemini in tests")))
 
 
 @pytest.fixture(autouse=True)
@@ -37,6 +38,8 @@ def no_real_held_api(monkeypatch):
     monkeypatch.setattr("backend.api.routers.agentic.fetch_user_profile", AsyncMock(return_value={}))
     monkeypatch.setattr("backend.core.auth.held_me", AsyncMock(return_value=None))  # Held rejects
     monkeypatch.setattr("backend.core.auth._confirmed_tokens", {})  # no confirmations carried between tests
+    # No Held Library unless a test provides one.
+    monkeypatch.setattr("backend.api.routers.agentic.library_store.get", AsyncMock(return_value=None))
 
 
 class FakeRepo:

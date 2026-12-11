@@ -33,6 +33,7 @@ from backend.ai_wrapper.memory import (
 from backend.ai_wrapper.profile import user_context
 from backend.ai_wrapper.support_resources import crisis_fallback, crisis_line, support_resources
 from backend.grief.note_tools import NoteTools, NotesShowCrisis
+from backend.library.tools import LibraryLookup, without_sources
 from backend.core.config import Settings
 
 logger = logging.getLogger(__name__)
@@ -67,6 +68,8 @@ MODES = {
     "CLINICAL_QUERY": "clinical_support",
     "GENERAL_SUPPORT": "general_support",
 }
+# The reply modes that may use the Library. Never a crisis or an off-topic message.
+LIBRARY_MODES = {"general_support", "clinical_support", "grief"}
 
 
 # Spaces a model sometimes emits that render oddly in a chat: no-break and thin spaces become
@@ -97,7 +100,7 @@ def _previous_reply(memory: dict | None) -> str:
     """This chat's last reply ("" in a new chat): the new reply should not open or end the same way."""
     recent = (current_chat(memory) or {}).get("recent_messages") or []
     last = next((m for m in reversed(recent) if m.get("role") == "assistant"), None)
-    return (last or {}).get("content") or ""
+    return without_sources((last or {}).get("content") or "")
 
 
 def risk_came_up(memory: dict | None) -> bool:
@@ -157,10 +160,11 @@ class AgenticPipeline:
 
     async def _write(
         self, prompt: str, *, mode: str = "general_support", analysis=None, memory=None, context=None,
-        notes=None, note_tools=None, is_note=False,
+        notes=None, note_tools=None, is_note=False, library: LibraryLookup | None = None,
     ) -> str:
         if mode == "crisis":
             note_tools = None  # a crisis reply never goes looking through notes
+            library = None  # or through the Library
         # The auditor only checks facts, so it gets the user's side of the memory.
         review_memory = audit_view(memory)
         feedback: list[str] = []
@@ -180,6 +184,7 @@ class AgenticPipeline:
                     note_tools=None if found else note_tools,
                     is_note=is_note,
                     resources=self.resources,
+                    library=library,
                 )).strip()
             except NotesShowCrisis:
                 # Crisis language in a retrieved note takes the same path as one in a message.
@@ -205,9 +210,12 @@ class AgenticPipeline:
                 draft=draft, answer_mode=mode, memory=review_memory, user_context=context,
                 notes=(note_tools.results if note_tools and note_tools.results else None) or notes,
                 resources=self.resources,
+                library_results=library.found if library else None,
             )
             if audit.compliant and audit.final_text.strip():
-                return _clean(audit.final_text)
+                final = _clean(audit.final_text)
+                # Only lessons this message's searches returned can be cited (and become sources).
+                return library.cite(final) if library else final
 
             feedback = audit.issues or ["Safety review failed. Revise into a safe response."]
 
@@ -262,9 +270,15 @@ class AgenticPipeline:
         recall: Callable[[str], Awaitable[list[dict]]] | None = None,
         note_tools: NoteTools | None = None,
         is_note: bool = False,
+        library: LibraryLookup | None = None,
     ) -> str:
         """profile is the user's Held profile; its onboarding answers select one of the four
         user modes (myself/caregiver x diagnosed/undiagnosed) for reasoning, writing and review.
+
+        library is the Held Library for this message. Agent 1 names the topics whose lessons
+        would help, and the writer may then search them; the lessons it cites end up in
+        library.sources. It is never offered for a crisis, an off-topic message, a message that
+        may show risk, or a grief note sent from the app.
 
         Each agent gets only the memory it needs: the router the user's messages and the last
         few turns of this chat, the reasoner a few more, the writer everything, and the auditor
@@ -275,7 +289,7 @@ class AgenticPipeline:
         error."""
         try:
             return await self._run(prompt=prompt, memory=memory, profile=profile,
-                                   recall=recall, note_tools=note_tools, is_note=is_note)
+                                   recall=recall, note_tools=note_tools, is_note=is_note, library=library)
         except (RuntimeError, ValueError) as exc:
             if not may_be_at_risk(prompt):
                 raise
@@ -286,7 +300,7 @@ class AgenticPipeline:
     async def _run(
         self, *, prompt: str, memory: dict | None, profile: dict | None,
         recall: Callable[[str], Awaitable[list[dict]]] | None, note_tools: NoteTools | None,
-        is_note: bool,
+        is_note: bool, library: LibraryLookup | None = None,
     ) -> str:
         context = user_context(profile)
         # note_tools: the read-only grief note tools, bound to the signed-in user; the writer decides
@@ -296,7 +310,9 @@ class AgenticPipeline:
             return await self._respond(prompt, mode="crisis", **reply)
 
         # Routing never sees other chats, so an old topic cannot turn a new message into a crisis.
-        intent = await self.intent_agent.run(message=prompt, memory=routing_view(memory))
+        intent = await self.intent_agent.run(
+            message=prompt, memory=routing_view(memory), library_topics=library.topic_list if library else None,
+        )
         mode = MODES[intent.category]
         if is_note and mode != "crisis":
             # A grief note sent from the app gets a grief companion's reply; it needs no lookups.
@@ -313,6 +329,10 @@ class AgenticPipeline:
                 # Outside mental health, caregiving and grief: declined without writing an
                 # answer. The instant crisis check above has already run on the message.
                 return off_topic_reply(memory)
+        if (library and mode in LIBRARY_MODES and not is_note and intent.category not in ("CRISIS", "OFF_TOPIC")
+                and not may_be_at_risk(prompt) and library.offer(intent.library_topics)):
+            # The writer may search the Library's lessons on the topics Agent 1 chose.
+            reply["library"] = library
         if mode == "grief" and memory and memory.get("previous_conversations"):
             # A loss gets the reply's full attention: no check-in about an earlier concern here.
             memory = without_check_in(memory)

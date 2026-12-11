@@ -80,7 +80,7 @@ def test_every_query_is_for_the_bound_user(db):
 def test_the_endpoint_binds_the_tools_to_the_token_user(fake_repo, auth, monkeypatch):
     seen = []
 
-    async def pipeline_run(*, prompt, memory=None, profile=None, recall=None, note_tools=None, is_note=False):
+    async def pipeline_run(*, prompt, memory=None, profile=None, recall=None, note_tools=None, is_note=False, library=None):
         seen.append(note_tools)
         return "Answer"
 
@@ -264,7 +264,7 @@ def test_crisis_language_in_a_note_takes_the_crisis_path(db, monkeypatch, text, 
     routed = []
     real_route = pipeline.intent_agent.run
 
-    async def route(*, message, memory=None):
+    async def route(*, message, memory=None, library_topics=None):
         routed.append(message)
         if "live anymore" in message:
             from backend.ai_wrapper.contracts import IntentDecision

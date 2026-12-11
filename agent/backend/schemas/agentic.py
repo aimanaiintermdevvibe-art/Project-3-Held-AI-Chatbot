@@ -1,4 +1,4 @@
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -26,8 +26,20 @@ class AgenticRunRequest(BaseModel):
         return self
 
 
+class LibrarySource(BaseModel):
+    """A Held Library lesson the reply cites as [ref]; the app can show it as a card."""
+
+    ref: int
+    lessonId: str
+    collectionId: str
+    title: str
+    collectionTitle: str
+    type: Literal["ARTICLE", "VIDEO"]
+
+
 class AgenticRunResponse(BaseModel):
     response: str
     session_id: Optional[str] = None
     session: Optional[Dict[str, Any]] = None
+    sources: List[LibrarySource] = Field(default_factory=list)  # the Library lessons the reply cites
     usage: Optional[Dict[str, Any]] = None  # this reply's token use (SHOW_TOKEN_USAGE)

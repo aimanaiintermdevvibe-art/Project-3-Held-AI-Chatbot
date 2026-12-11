@@ -27,6 +27,8 @@ from backend.core.auth import AccessTokenPayload, fetch_user_profile, require_au
 from backend.schemas.agentic import AgenticRunRequest, AgenticRunResponse
 from backend.db import repository
 from backend.grief.note_tools import NoteTools
+from backend.library.catalog import LibraryStore
+from backend.library.tools import LibraryLookup
 from backend.tools.user_profile import UserProfileTool, mode_fields
 
 logger = logging.getLogger("held_ai.agentic")
@@ -38,6 +40,11 @@ router = APIRouter(prefix="/agentic")
 settings = get_settings()
 gemini_client = GeminiClient(settings)
 pipeline = AgenticPipeline(gemini_client, settings)
+# The Held Library, read through the Held API with the signed-in user's token and kept in memory.
+library_store = LibraryStore(
+    settings.library_api_url,
+    embed=lambda texts, task_type: gemini_client.embed(texts, task_type=task_type),
+)
 HEALTH_DB_TIMEOUT_SECONDS = 5.0
 
 # ---------------------------------------------------------------------------
@@ -137,6 +144,7 @@ async def health_check():
         "status": "ok" if connected else "degraded",
         "app_name": settings.app_name,
         "database": {"connected": connected},
+        "library": {"loaded": library_store.library is not None},
     }
 
 
@@ -247,11 +255,13 @@ async def run_agentic(payload: AgenticRunRequest, request: Request) -> AgenticRu
     tracker = UsageTracker()
     try:
         profile = await _chat_profile(chat, request, principal)
+        library = await _library_for(request, profile)
         async with asyncio.timeout(settings.agentic_run_timeout_seconds):
             with track_usage(tracker):
                 response = await pipeline.run(
                     prompt=payload.prompt, memory=chat.memory, profile=profile,
                     recall=_recall_for(chat), note_tools=NoteTools(principal["user_id"]), is_note=payload.isNote,
+                    library=library,
                 )
     except Exception as exc:
         log_usage("failed_turn", tracker, session=session["id"])
@@ -259,9 +269,10 @@ async def run_agentic(payload: AgenticRunRequest, request: Request) -> AgenticRu
         status_code, detail, headers = _failure(exc)
         raise HTTPException(status_code=status_code, detail=detail, headers=headers) from exc
 
-    usage = await _finish_turn(chat, payload.prompt, response, tracker, is_note=payload.isNote)
+    sources = library.sources if library else []
+    usage = await _finish_turn(chat, payload.prompt, response, tracker, is_note=payload.isNote, sources=sources)
     return AgenticRunResponse(
-        response=response, session_id=session["id"], session=session,
+        response=response, session_id=session["id"], session=session, sources=sources,
         usage=usage if settings.show_token_usage else None,
     )
 
@@ -279,6 +290,7 @@ async def stream_agentic(payload: AgenticRunRequest, request: Request) -> Stream
 
         try:
             profile = await _chat_profile(chat, request, principal)
+            library = await _library_for(request, profile)
             async with asyncio.timeout(settings.agentic_run_timeout_seconds):
                 # Keep the complete answer behind the existing safety audit before
                 # sending any user-visible text to the client.
@@ -286,6 +298,7 @@ async def stream_agentic(payload: AgenticRunRequest, request: Request) -> Stream
                     response = await pipeline.run(
                         prompt=payload.prompt, memory=chat.memory, profile=profile,
                         recall=_recall_for(chat), note_tools=NoteTools(principal["user_id"]), is_note=payload.isNote,
+                        library=library,
                     )
         except Exception as exc:
             log_usage("failed_turn", tracker, session=session["id"])
@@ -306,8 +319,12 @@ async def stream_agentic(payload: AgenticRunRequest, request: Request) -> Stream
                 await asyncio.sleep(settings.agentic_stream_delay_seconds)
 
         # 2. Persist the turn and queue the background memory updates (non-blocking).
-        usage = await _finish_turn(chat, payload.prompt, response, tracker, is_note=payload.isNote)
-        done: dict[str, object] = {"done": True, "sessionId": session["id"], "session_id": session["id"], "session": session}
+        sources = library.sources if library else []
+        usage = await _finish_turn(chat, payload.prompt, response, tracker, is_note=payload.isNote, sources=sources)
+        done: dict[str, object] = {
+            "done": True, "sessionId": session["id"], "session_id": session["id"], "session": session,
+            "sources": sources,
+        }
         if settings.show_token_usage:
             done["usage"] = usage
         yield _sse(done)
@@ -339,6 +356,16 @@ async def _chat_profile(chat: "_Chat", request: Request, principal: AccessTokenP
             logger.warning("Could not keep the profile with session %s: %s", chat.session["id"], exc)
     chat.profile = profile or {}
     return chat.profile
+
+
+async def _library_for(request: Request, profile: dict | None) -> LibraryLookup | None:
+    """The Held Library for this message, or None when it is off or unavailable. The user's
+    conditions (from the profile) make their lessons rank a little higher."""
+    library = await library_store.get(getattr(request.state, "access_token", None))
+    if library is None:
+        return None
+    conditions = [d.get("name") for d in (profile or {}).get("diseases") or [] if isinstance(d, dict)]
+    return LibraryLookup(library, conditions, sources_in_reply=settings.library_sources_in_reply)
 
 
 async def _user_memory(user_id: str) -> str | None:
@@ -409,9 +436,10 @@ def _client_metadata(metadata: dict | None) -> dict | None:
 
 async def _finish_turn(
     chat: _Chat, prompt: str, response: str, tracker: UsageTracker, is_note: bool = False,
+    sources: list[dict] | None = None,
 ) -> dict:
     """Save the turn in one write (with a new chat's AI-written title, and the reply's token use
-    in its metadata), log the token use, then
+    and the Library lessons it cites in its metadata), log the token use, then
     queue the memory updates that are due: the rolling summary every SUMMARY_THRESHOLD
     messages, and the user memory when a chat starts.
 
@@ -427,7 +455,8 @@ async def _finish_turn(
     log_usage("turn", tracker, session=session["id"])
     try:
         saved = await repository.save_turn(
-            session["id"], prompt, response, title=title, reply_metadata={"usage": usage},
+            session["id"], prompt, response, title=title,
+            reply_metadata={"usage": usage, **({"sources": sources} if sources else {})},
             prompt_metadata={"isNote": True} if is_note else None,
         )
     except Exception as exc:

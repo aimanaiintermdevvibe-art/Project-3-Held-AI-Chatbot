@@ -43,6 +43,14 @@ class Settings(BaseSettings):
 
     # Held Backend API (user profiles and grief notes)
     held_api_base_url: str = ""
+    # The Held API that serves the app's Library (GET /collections), read with the user's own
+    # access token. Empty turns the Library off: replies are then written without it.
+    library_api_url: str = "https://heldapi.devvibe.com/api"
+    # Add a "From the Held Library" list of the cited lessons to the end of a reply, for an app
+    # that does not show the reply's sources as cards yet.
+    library_sources_in_reply: bool = True
+    # Embeds the Library's lessons and each search, for search by meaning.
+    gemini_embedding_model: str = "gemini-embedding-001"
 
     # The Held app's PostgreSQL database ("ChatSession", "ChatMessage", "User", "GriefNote")
     database_url: str = ""
