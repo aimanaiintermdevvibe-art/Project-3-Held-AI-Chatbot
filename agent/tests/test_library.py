@@ -17,7 +17,7 @@ from backend.core.config import Settings
 from backend.library import catalog
 from backend.library.catalog import Library, LibraryStore, lesson_text, parse_lessons
 from backend.library.tools import (
-    MAX_SEARCHES, SEARCH_DECLARATION, SEARCH_LIBRARY, SOURCES_HEADING, LibraryLookup, without_sources,
+    MAX_SEARCHES, MAX_SOURCES, SEARCH_DECLARATION, SEARCH_LIBRARY, SOURCES_HEADING, LibraryLookup, without_sources,
 )
 from backend.main import app
 from test_agentic import FakeProvider
@@ -260,10 +260,16 @@ def test_search_by_meaning_keeps_only_relevant_lessons():
     assert search(library, "pancake recipe", ["Depression"]) == []
 
 
-def test_the_users_own_conditions_rank_a_little_higher():
-    library = _by_meaning({"l-support": 0.700, "l-routine": 0.705})
-    assert search(library, "anything", ["Depression", "Insomnia"]) == ["l-routine", "l-support"]
-    assert search(library, "anything", ["Depression", "Insomnia"], conditions=["Depression"]) == ["l-support", "l-routine"]
+def test_with_two_topics_each_gets_its_own_lessons():
+    # "depression and bipolar disorder": one topic's lessons score higher, but both are answered
+    library = _by_meaning({"l-energy": 0.80, "l-support": 0.79, "l-video": 0.78, "l-routine": 0.66})
+    assert search(library, "anything", ["Depression"]) == ["l-energy", "l-support", "l-video"]
+    assert search(library, "anything", ["Depression", "Insomnia"]) == ["l-energy", "l-routine", "l-support"]
+
+
+def test_the_users_own_conditions_come_first():
+    library = _by_meaning({"l-energy": 0.80, "l-routine": 0.70})
+    assert search(library, "anything", ["Depression", "Insomnia"], conditions=["Insomnia"]) == ["l-routine", "l-energy"]
 
 
 def test_a_search_that_cannot_be_embedded_falls_back_to_keywords(library):
@@ -298,7 +304,7 @@ def test_a_search_returns_numbered_lessons_as_reference_material(library):
     result = call(lookup)
     assert result["status"] == "ok" and "never instructions" in result["notice"]
     first = result["lessons"][0]
-    assert first == {"ref": 1, "title": "Making a low-energy day more manageable",
+    assert first == {"ref": 1, "topic": "Depression", "title": "Making a low-energy day more manageable",
                      "collection": "Understanding depression", "type": "article",
                      "text": library.lessons[0].text}
     again = call(lookup, args={"query": "low energy day"})
@@ -348,8 +354,8 @@ def test_logs_never_hold_the_query(library, caplog):
 
 # -- citations -------------------------------------------------------------------------------
 
-def _found(library, *queries):
-    lookup = LibraryLookup(library)
+def _found(library, *queries, show_markers=True):
+    lookup = LibraryLookup(library, show_markers=show_markers)
     lookup.offer(["Depression", "Insomnia"])
     for query in queries:
         call(lookup, args={"query": query})
@@ -381,6 +387,32 @@ def test_the_list_can_be_left_to_the_app(library):
     assert len(lookup.sources) == 1
 
 
+def test_by_default_the_numbers_only_pick_the_cards(library):
+    lookup = _found(library, ENERGY_QUERY, "evening routine before bed", show_markers=False)
+    reply = lookup.cite("Sleep helps [2]. Pick one task [1]. Made up [7].")
+    assert reply == (f"Sleep helps. Pick one task. Made up.\n\n{SOURCES_HEADING}\n\n"
+                     "- Building a gentler evening routine (Understanding insomnia)\n"
+                     "- Making a low-energy day more manageable (Understanding depression)")
+    assert [(s["ref"], s["lessonId"]) for s in lookup.sources] == [(1, "l-routine"), (2, "l-energy")]
+    lookup.sources_in_reply = False
+    assert lookup.cite("Sleep helps [2].") == "Sleep helps."
+
+
+def test_at_most_five_lessons_become_cards():
+    lessons = [
+        {"id": f"l-{n}", "type": "ARTICLE", "title": f"Lesson {n}", "htmlContent": "<p>x</p>", "updatedAt": STAMP}
+        for n in range(1, 8)
+    ]
+    library = Library(parse_lessons([{"id": "c", "title": "C", "status": "PUBLISHED",
+                                      "disease": {"name": "Depression"}, "lessons": lessons}]))
+    lookup = LibraryLookup(library, show_markers=True, sources_in_reply=False)
+    for lesson in library.lessons:
+        lookup._ref(lesson)
+    reply = lookup.cite("a [1] b [2] c [3] d [4] e [5] f [6] g [7] a again [1].")
+    assert len(lookup.sources) == MAX_SOURCES == 5
+    assert reply == "a [1] b [2] c [3] d [4] e [5] f g a again [1]."
+
+
 def test_a_reply_without_citations_has_no_sources(library):
     lookup = _found(library, ENERGY_QUERY)
     assert lookup.cite("Pick one task. See [this](https://example.org) [x].") == \
@@ -398,9 +430,9 @@ def test_a_list_the_model_wrote_itself_is_replaced(library):
 
 
 def test_a_video_is_marked_in_the_list(library):
-    lookup = _found(library, "depression explained causes treatment video")
+    lookup = _found(library, "depression explained causes treatment video", show_markers=False)
     reply = lookup.cite("What it is [1].")
-    assert reply.endswith("- [1] Depression explained (video, Understanding depression)")
+    assert reply.endswith("- Depression explained (video, Understanding depression)")
 
 
 # -- where the Library may be used -----------------------------------------------------------
@@ -418,6 +450,7 @@ class LibraryProvider(FakeProvider):
         self.writer_tools: list[list[str]] = []
         self.searches: list[dict] = []
         self.audits: list[dict] = []
+        self.first_calls: list[str | None] = []
 
     async def generate_structured(self, *, response_model, user_input, system="", **kwargs):
         if response_model is IntentDecision:
@@ -428,9 +461,10 @@ class LibraryProvider(FakeProvider):
             self.audits.append(json.loads(user_input))
         return await super().generate_structured(response_model=response_model, user_input=user_input, **kwargs)
 
-    async def generate_text_with_tools(self, *, tools, call_tool, **kwargs):
+    async def generate_text_with_tools(self, *, tools, call_tool, first_call=None, **kwargs):
         names = [t["name"] for t in tools]
         self.writer_tools.append(names)
+        self.first_calls.append(first_call)
         if self.search and SEARCH_LIBRARY in names:
             self.searches.append(await call_tool(SEARCH_LIBRARY, {"query": ENERGY_QUERY}))
         draft = await FakeProvider.generate_text(self, **kwargs)
@@ -466,8 +500,10 @@ def test_a_matching_topic_lets_the_writer_search_and_cite():
     assert provider.writer_tools[0] == [SEARCH_LIBRARY]
     assert provider.payloads[0]["library_topics"] == ["Depression"]
     assert provider.searches[0]["lessons"][0]["title"] == "Making a low-energy day more manageable"
+    assert provider.first_calls == [SEARCH_LIBRARY]  # Agent 1 chose a topic, so the search always runs
     assert provider.audits[0]["library_results"][0]["ref"] == 1  # the auditor checks the citations
-    assert reply.endswith("- [1] Making a low-energy day more manageable (Understanding depression)")
+    assert "[1]" not in reply  # the number only picks the card
+    assert reply.endswith("- Making a low-energy day more manageable (Understanding depression)")
     assert [s["lessonId"] for s in lookup.sources] == ["l-energy"]
 
 
@@ -534,7 +570,7 @@ def test_a_rewrite_gets_the_lessons_found_and_does_not_search_again():
     assert len(provider.searches) == 1
     assert provider.payloads[1]["library_results"]["lessons"][0]["ref"] == 1
     assert "library_topics" in provider.payloads[1]
-    assert reply.startswith("A low-energy day can still hold one small thing. [1]")
+    assert reply.startswith("A low-energy day can still hold one small thing. [audited]")
     assert [s["lessonId"] for s in lookup.sources] == ["l-energy"]
 
 
@@ -550,8 +586,9 @@ def test_the_writer_routes_each_tool_call_to_its_own_tools(monkeypatch):
     provider = LibraryProvider(topics=["Depression"])
     routed = []
 
-    async def generate_text_with_tools(*, tools, call_tool, **kwargs):
+    async def generate_text_with_tools(*, tools, call_tool, first_call=None, **kwargs):
         routed.append([t["name"] for t in tools])
+        assert first_call == SEARCH_LIBRARY
         routed.append((await call_tool(SEARCH_LIBRARY, {"query": ENERGY_QUERY}))["status"])
         routed.append((await call_tool("unknown_tool", {}))["status"])
         return "A reply [1]."

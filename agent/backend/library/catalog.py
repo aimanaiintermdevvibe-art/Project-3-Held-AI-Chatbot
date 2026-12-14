@@ -49,15 +49,15 @@ MAX_PAGES = 20
 PAGE_SIZE = 100
 MAX_TEXT_CHARS = 2500
 
-TOP_K = 3
+TOP_K = 3  # lessons a search returns for one topic
+PER_TOPIC = 2  # for each topic, when a search covers more than one
 # Search by meaning: a lesson is a match when its similarity to the search is at least
-# MIN_SIMILARITY and within RELATIVE_WINDOW of the best match. Keywords and the user's own
-# conditions only reorder matches. Measured on the Library (gemini-embedding-001, 768
-# dimensions): matching lessons score about 0.65-0.79, unrelated searches 0.49-0.56.
+# MIN_SIMILARITY and within RELATIVE_WINDOW of the best match on its topic. Keywords only reorder
+# matches. Measured on the Library (gemini-embedding-001, 768 dimensions): matching lessons score
+# about 0.65-0.79, unrelated searches 0.49-0.56.
 MIN_SIMILARITY = 0.62
 RELATIVE_WINDOW = 0.06
 KEYWORD_WEIGHT = 0.03
-CONDITION_BOOST = 0.01
 
 Embed = Callable[[list[str], str], Awaitable[list[list[float]]]]
 
@@ -251,29 +251,40 @@ class Library:
             return None
         return {i: _cosine(vector, self.vectors[i]) for i in candidates}
 
-    async def search(self, query: str, topics: Iterable[str], conditions: Iterable[str] = (),
-                     limit: int = TOP_K) -> list[Lesson]:
-        """The lessons on these topics that best match the query, best first; only relevant ones."""
-        wanted, own = set(topics), set(conditions)
-        candidates = [i for i, l in enumerate(self.lessons) if l.topic in wanted]
+    async def search(self, query: str, topics: Iterable[str], conditions: Iterable[str] = ()) -> list[Lesson]:
+        """The lessons on these topics that best match the query; only relevant ones. Each topic
+        is ranked on its own, so with two topics ("depression and bipolar disorder") both get
+        their best lessons (PER_TOPIC each) instead of one taking every place. They take turns,
+        the user's own conditions first; one topic gets TOP_K."""
+        own = set(conditions)
+        order = sorted(dict.fromkeys(topics), key=lambda t: t not in own)  # stable: own first
+        candidates = [i for i, l in enumerate(self.lessons) if l.topic in set(order)]
         if not candidates or not query.strip():
             return []
         query_terms = terms(query)
         keywords = {i: self._keywords.score(query_terms, i) for i in candidates}
-        boost = {i: CONDITION_BOOST if self.lessons[i].topic in own else 0.0 for i in candidates}
         similar = await self._similarities(query, candidates)
+        ranked = [self._rank([i for i in candidates if self.lessons[i].topic == t], keywords, similar)
+                  for t in order]
+        ranked = [r for r in ranked if r]
+        per_topic = TOP_K if len(ranked) == 1 else PER_TOPIC
+        turns = [r[:per_topic] for r in ranked]
+        return [self.lessons[t[n]] for n in range(per_topic) for t in turns if n < len(t)]
+
+    @staticmethod
+    def _rank(group: list[int], keywords: dict[int, float], similar: dict[int, float] | None) -> list[int]:
+        """One topic's relevant lessons, best first."""
+        if not group:
+            return []
         if similar is not None:
-            best = max(similar.values())
-            top_keywords = max(keywords.values()) or 1.0
-            scored = [
-                (similar[i] + KEYWORD_WEIGHT * keywords[i] / top_keywords + boost[i], i)
-                for i in candidates
-                if similar[i] >= MIN_SIMILARITY and similar[i] >= best - RELATIVE_WINDOW
-            ]
+            best = max(similar[i] for i in group)
+            top_keywords = max(keywords[i] for i in group) or 1.0
+            scored = [(similar[i] + KEYWORD_WEIGHT * keywords[i] / top_keywords, i) for i in group
+                      if similar[i] >= MIN_SIMILARITY and similar[i] >= best - RELATIVE_WINDOW]
         else:
-            scored = [(keywords[i] + boost[i], i) for i in candidates if keywords[i] > 0]
+            scored = [(keywords[i], i) for i in group if keywords[i] > 0]
         scored.sort(key=lambda pair: (-pair[0], pair[1]))
-        return [self.lessons[i] for _, i in scored[:limit]]
+        return [i for _, i in scored]
 
 
 class LibraryStore:

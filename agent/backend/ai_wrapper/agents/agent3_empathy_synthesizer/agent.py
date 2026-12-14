@@ -78,6 +78,9 @@ class EmpathySynthesizerAgent(BaseAgent):
                 call_tool=call_tool,
                 thinking_level=self.thinking_level,
                 api_key=self.api_key,
+                # Agent 1 already judged that the Library would help: the search always runs,
+                # with the words the writer chooses.
+                first_call=SEARCH_LIBRARY if search else None,
             )
         return await self.client.generate_text(
             model=self.model,

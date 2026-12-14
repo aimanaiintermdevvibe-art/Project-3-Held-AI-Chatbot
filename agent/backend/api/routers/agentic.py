@@ -365,7 +365,8 @@ async def _library_for(request: Request, profile: dict | None) -> LibraryLookup 
     if library is None:
         return None
     conditions = [d.get("name") for d in (profile or {}).get("diseases") or [] if isinstance(d, dict)]
-    return LibraryLookup(library, conditions, sources_in_reply=settings.library_sources_in_reply)
+    return LibraryLookup(library, conditions, sources_in_reply=settings.library_sources_in_reply,
+                         show_markers=settings.library_citation_markers)
 
 
 async def _user_memory(user_id: str) -> str | None:

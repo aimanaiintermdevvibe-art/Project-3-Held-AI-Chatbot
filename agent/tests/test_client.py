@@ -173,3 +173,32 @@ def test_an_unreadable_structured_reply_is_tried_again(gemini):
     ))
     assert decision.category == "GENERAL_SUPPORT"
     assert len(models.calls) == 2
+
+
+def test_a_required_first_tool_is_called_in_the_first_round_only(gemini):
+    from google.genai import types
+
+    from backend.library.tools import SEARCH_DECLARATION
+
+    class Call(Reply):
+        function_calls = [SimpleNamespace(name="search_library", args={"query": "low mood"})]
+        candidates = [SimpleNamespace(content=types.Content(role="model", parts=[types.Part(text="searching")]))]
+
+    class Answer(Reply):
+        function_calls = None
+
+    client, models = gemini(Call(), Answer())
+    called = []
+
+    async def call_tool(name, args):
+        called.append((name, args))
+        return {"status": "ok"}
+
+    text = asyncio.run(client.generate_text_with_tools(
+        model="gemini-3.5-flash-lite", system="s", user_input="u", tools=[SEARCH_DECLARATION],
+        call_tool=call_tool, thinking_level="low", first_call="search_library",
+    ))
+    first, second = (config.tool_config.function_calling_config for _, config in models.calls)
+    assert (first.mode, first.allowed_function_names) == ("ANY", ["search_library"])
+    assert (second.mode, second.allowed_function_names) == ("AUTO", None)
+    assert called == [("search_library", {"query": "low mood"})] and text == "Hello"

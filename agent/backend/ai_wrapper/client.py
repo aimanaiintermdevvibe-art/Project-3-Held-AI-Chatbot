@@ -142,6 +142,7 @@ class GeminiClient:
         contents: Any = None,
         tools: Any = None,
         tool_mode: str | None = None,
+        allowed_tools: list[str] | None = None,
     ) -> ParsedT:
         """One generate_content call, tried again on a transient failure, with each attempt's
         token use recorded. A rate limit is tried again only with a different key. parse turns
@@ -168,6 +169,7 @@ class GeminiClient:
                         max_output_tokens=self.settings.gemini_max_output_tokens,
                         tools=tools,
                         tool_mode=tool_mode,
+                        allowed_tools=allowed_tools,
                     ),
                 )
             except RuntimeError:
@@ -217,6 +219,7 @@ class GeminiClient:
         max_output_tokens: int | None = None,
         tools: Any = None,
         tool_mode: str | None = None,
+        allowed_tools: list[str] | None = None,
     ) -> Any:
         from google.genai import types
 
@@ -234,7 +237,9 @@ class GeminiClient:
             values["tools"] = tools
             values["automatic_function_calling"] = types.AutomaticFunctionCallingConfig(disable=True)
             values["tool_config"] = types.ToolConfig(
-                function_calling_config=types.FunctionCallingConfig(mode=tool_mode or "AUTO"),
+                function_calling_config=types.FunctionCallingConfig(
+                    mode=tool_mode or "AUTO", allowed_function_names=allowed_tools or None,
+                ),
             )
         if response_model is not None:
             # The SDK's response_schema dialect rejects additionalProperties.
@@ -323,9 +328,11 @@ class GeminiClient:
         thinking_level: str,
         api_key: str | None = None,
         max_rounds: int = 4,
+        first_call: str | None = None,
     ) -> str:
-        """A reply written while the model may call tools (mode AUTO: the model decides). Our
-        code runs each call through call_tool and sends the result back as a function response.
+        """A reply written while the model may call tools (mode AUTO: the model decides). With
+        first_call, the first round must call that tool (the model still writes its arguments).
+        Our code runs each call through call_tool and sends the result back as a function response.
         The model's response is appended to the history exactly as returned, which keeps the
         thought signatures Gemini 3 requires during function calling. After max_rounds of calls
         the model must answer without tools. call_tool may raise to end the exchange."""
@@ -352,7 +359,9 @@ class GeminiClient:
                 parse=parse,
                 contents=contents,
                 tools=declared,
-                tool_mode="AUTO" if round_number < max_rounds else "NONE",
+                tool_mode=("ANY" if first_call and round_number == 0
+                           else "AUTO" if round_number < max_rounds else "NONE"),
+                allowed_tools=[first_call] if first_call and round_number == 0 else None,
             )
             calls = response.function_calls or []
             if not calls:

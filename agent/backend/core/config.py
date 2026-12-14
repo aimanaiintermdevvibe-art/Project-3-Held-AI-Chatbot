@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Add a "From the Held Library" list of the cited lessons to the end of a reply, for an app
     # that does not show the reply's sources as cards yet.
     library_sources_in_reply: bool = True
+    # Show the citation numbers ([1]) in the reply text. Off: the app shows the cited lessons as
+    # cards, and the numbers are only used to pick those lessons.
+    library_citation_markers: bool = False
     # Embeds the Library's lessons and each search, for search by meaning.
     gemini_embedding_model: str = "gemini-embedding-001"
 
