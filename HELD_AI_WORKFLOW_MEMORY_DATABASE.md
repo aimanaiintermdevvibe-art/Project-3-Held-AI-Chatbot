@@ -13,9 +13,9 @@ As of 2026-12-10. This repository (`Held-AI`) and the private `held-ai-supabase`
 5. **Agent 1, routing.** One call picks one of five routes: crisis, grief, clinical, general support or off-topic. It also notices when the user refers back to an earlier chat, and names the Library topics whose lessons would help.
 6. **Off-topic.** A message outside mental health, wellbeing, caregiving and grief gets a short fixed reply from code, and no other agent runs. Never in a chat where the user's own risk came up.
 7. **Agent 2, reasoning.** Only for clinical and grief messages.
-8. **Agent 3, writing.** Writes the reply. It may call the grief note tools when the answer depends on the user's notes, and search the Held Library when Agent 1 named a topic (never in a crisis, off-topic, a message that may show risk or a grief note sent from the app). It cites the lessons it uses, as `[1]`.
+8. **Agent 3, writing.** Writes the reply. It may call the grief note tools when the answer depends on the user's notes, and search the Held Library when Agent 1 named a topic (never in a crisis, off-topic, a message that may show risk or a grief note sent from the app). It marks the lessons it uses, as `[1]`; with two topics, each gets its own lessons.
 9. **Code checks.** An echoing or stock opening, a repeated safety check-in, or a safety question already answered gets one rewrite.
-10. **Agent 4, review.** A light safety review, which also checks each Library citation; code then keeps only citations of lessons the search returned and lists the cited lessons at the end. After two failed drafts the user gets a fixed safe message.
+10. **Agent 4, review.** A light safety review, which also checks each Library citation; code then keeps only lessons the search returned (at most 5) as the reply's `sources`, for the app's lesson cards, and removes the marks from the text. After two failed drafts the user gets a fixed safe message.
 11. **Crisis line.** The first crisis reply of a chat always carries a verified crisis line; code adds it when the reply did not.
 12. **Saving.** One write stores the message, the reply (with its token use and cited lessons) and, for a new chat, the AI-written title.
 13. **Background.** Every 10 messages the chat summary is updated, and a new chat rebuilds the user memory. The user never waits.

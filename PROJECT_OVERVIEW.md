@@ -69,9 +69,9 @@ See [document/context.md](./document/context.md).
 
 Replies can draw on the Held app's Library (20 collections, about 120 short lessons, one collection per condition) and cite the lessons they use. For "I'm feeling depressed. What can I do to feel better quickly?", the reply mixes the lesson "Making a low-energy day more manageable" with Gemini's own knowledge and cites it.
 
-- **When:** Agent 1 names the Library topics (its conditions, such as Depression or Insomnia) whose lessons would help with the message. Only then is the writer offered the `search_library` tool, for those topics. Greetings, thanks, small talk and a message that only shares a moment get no topic. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library; code enforces this, and tests check it.
-- **Search:** published lessons only, by meaning (Gemini embeddings) and by keywords, within the chosen topics; the best 3 that are relevant enough, with the user's own conditions ranked a little higher. At most 2 searches per message; the tool takes only a query, so the model cannot widen the topics.
-- **Reply:** one reply that combines the lessons, in the writer's own words, with Gemini's own knowledge. A lesson is cited where it is used, as `[1]`; the auditor checks each citation against the lessons found, and code removes any number the search did not return. The reply ends with a "From the Held Library" list, and the response carries the cited lessons as `sources` (lesson and collection IDs, titles, type) for cards in the app; they are also saved in the reply's message metadata.
+- **When:** Agent 1 names the Library topics (its conditions, such as Depression or Insomnia) whose lessons would help with the message. Only then does the writer search them, with the `search_library` tool: the search always runs, with the words the writer chooses. Greetings, thanks, small talk and a message that only shares a moment get no topic. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library; code enforces this, and tests check it.
+- **Search:** published lessons only, by meaning (Gemini embeddings) and by keywords, within the chosen topics; the best 3 that are relevant enough. With two topics ("what is depression and bipolar disorder?"), each topic is ranked on its own and gets its best 2, the user's own conditions first, so one condition cannot take every place. At most 2 searches per message; the tool takes only a query, so the model cannot widen the topics.
+- **Reply:** one reply that combines the lessons, in the writer's own words, with Gemini's own knowledge. The writer marks each lesson it uses, as `[1]`; the auditor checks each mark against the lessons found, and code keeps only lessons the search returned (at most 5). Those become the response's `sources` (lesson and collection IDs, titles, type), which the app shows as lesson cards, also saved in the reply's message metadata. The marks are then removed from the text (`LIBRARY_CITATION_MARKERS=true` keeps them); with `LIBRARY_SOURCES_IN_REPLY=true` the reply also ends with a "From the Held Library" list.
 - **Data:** read from Held's `GET /collections` with the user's own access token (every user sees the same published Library; nothing about the user is kept), held in memory, and refreshed every 15 minutes. When Held cannot be reached, replies are written without it.
 
 ### API
@@ -104,7 +104,7 @@ Deployments:
 ### App work (Flutter)
 
 - Treat a stream event with `status` as an error: show it, offer Retry, and keep the user's text.
-- Show a reply's `sources` as lesson cards that open the lesson, then set `LIBRARY_SOURCES_IN_REPLY=false` so the list is not also at the end of the text.
+- Lesson cards from a reply's `sources`: built. Set `LIBRARY_SOURCES_IN_REPLY=false` on the server so the list is not also at the end of the text.
 - A "What Held remembers" screen to view, delete or turn off memory (needs new endpoints).
 - An app lock or PIN before chat opens.
 
@@ -140,7 +140,7 @@ Deployments:
 | Chat summary, user memory and earlier-chat recall | Done |
 | Four reply modes from the Held profile | Done |
 | Grief note tools and notes sent from the app | Done |
-| Held Library in replies, with citations and `sources` | Done in the backend; lesson cards are app work |
+| Held Library in replies, with `sources` shown as lesson cards | Done |
 | Support lines for other countries | Not yet |
 | Memory screen, app lock, stream error handling in the app | App work, not started |
 | Diagnosis or prescribing | Not offered, by design |

@@ -173,16 +173,16 @@ The writer agent can read the user's own grief notes during a chat, with three r
 
 The Held app's Library (its educational collections and lessons) is part of the agent's knowledge. For a message such as "I'm feeling depressed. What can I do to feel better quickly?", the writer searches the Library, writes one reply that combines the matching lessons with its own knowledge, and cites the lessons it used.
 
-- **When it is used:** the router names the Library topics that fit the message, chosen from the Library's own conditions (Depression, Insomnia, Panic Disorder and so on). Only then can the writer search, within those topics. Greetings, thanks, small talk and messages that only share a moment get no search. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library.
-- **Search:** published lessons only, by meaning and by keywords; the best 3 that are relevant enough. Lessons for the user's own conditions rank a little higher.
-- **Citations:** a cited lesson is marked in the text with its number, such as `[1]`. The auditor checks each citation against the lessons found, and code removes any number the search did not return. The reply ends with the list of cited lessons:
+- **When it is used:** the router names the Library topics that fit the message, chosen from the Library's own conditions (Depression, Insomnia, Panic Disorder and so on). Only then does the writer search, within those topics: the search always runs, with the words the writer chooses. Greetings, thanks, small talk and messages that only share a moment get no search. A crisis, an off-topic message, a message that may show risk and a grief note sent from the app never use the Library.
+- **Search:** published lessons only, by meaning and by keywords; the best 3 that are relevant enough. With two topics ("what is depression and bipolar disorder?"), each topic is ranked on its own and gets its best 2, the user's own conditions first.
+- **Citations:** the writer marks each lesson it uses with its number, such as `[1]`. The auditor checks each mark against the lessons found, and code keeps only lessons the search returned, at most 5. Those lessons become `sources`, and the marks are then removed from the text, so the user sees clean text and the lesson cards. With `LIBRARY_SOURCES_IN_REPLY=true` the reply also ends with a list of the lessons:
 
 ```text
-Picking one small task, like a shower or a short walk, can be enough for today [1].
+Picking one small task, like a shower or a short walk, can be enough for today.
 
 **From the Held Library**
 
-- [1] Making a low-energy day more manageable (Understanding depression)
+- Making a low-energy day more manageable (Understanding depression)
 ```
 
 - **`sources`:** the same lessons, for cards in the app (in the `/run` response, the stream's `done` event, and the reply's message `metadata`):
@@ -202,12 +202,12 @@ Picking one small task, like a shower or a short walk, can be enough for today [
 
 | Field | Meaning |
 | :--- | :--- |
-| `ref` | The number in the text, `[1]`, `[2]`... in order of first use |
+| `ref` | 1, 2, 3... in the order the reply used the lessons (the `[1]` marks in the text, when `LIBRARY_CITATION_MARKERS=true`) |
 | `lessonId`, `collectionId` | The lesson and its collection: open it with Held's `GET /collections/{collectionId}` |
 | `title`, `collectionTitle` | For the card |
 | `type` | `ARTICLE` or `VIDEO` |
 
-Once the app shows `sources` as cards, set `LIBRARY_SOURCES_IN_REPLY=false` so the list is not also at the end of the text.
+The app shows `sources` as lesson cards, so set `LIBRARY_SOURCES_IN_REPLY=false` on the server: the list is then not also at the end of the text.
 
 **Where the Library comes from.** The agent reads it from Held's `GET /collections` with the user's own access token (every user sees the same published Library; nothing about the user is kept). It is loaded by the first chat message after a restart, kept in memory, and refreshed every 15 minutes in the background. When Held cannot be reached, replies are written without it.
 
@@ -229,7 +229,8 @@ More detail: [context.md](./context.md). Tables: [scheme.md](./scheme.md).
 | `HELD_API_BASE_URL` | Held API, to confirm a token signed with another key and as the profile fallback. Can be empty when `JWT_SECRET` is set |
 | `SUPPORT_COUNTRY` | Country of the crisis lines replies give. Default `US` |
 | `LIBRARY_API_URL` | The Held API the Library is read from. Default `https://heldapi.devvibe.com/api`; empty turns the Library off |
-| `LIBRARY_SOURCES_IN_REPLY` | `true` lists the cited lessons at the end of the reply. Default `true`; set `false` once the app shows `sources` as cards |
+| `LIBRARY_SOURCES_IN_REPLY` | `true` lists the cited lessons at the end of the reply. Default `true`; set `false`, since the app shows `sources` as cards |
+| `LIBRARY_CITATION_MARKERS` | `true` keeps the `[1]` marks in the reply text. Default `false`: the marks only pick the lessons for the cards |
 | `GEMINI_EMBEDDING_MODEL` | Model for searching the Library by meaning. Default `gemini-embedding-001` |
 | `SHOW_TOKEN_USAGE` | `true` shows token use to the app. Default `false` |
 | `SHOW_API_DOCS` | `true` serves Swagger at `/docs`. Default `false` |

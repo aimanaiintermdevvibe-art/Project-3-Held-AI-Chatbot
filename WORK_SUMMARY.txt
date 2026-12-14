@@ -60,13 +60,16 @@ As of 2026-12-10
   read from Held's GET /collections with the user's own token, kept in memory, refreshed every
   15 minutes. Nothing about the user is kept.
 - Agent 1 names the Library topics whose lessons would help (Depression, Insomnia...). Only then
-  may Agent 3 call search_library for those topics. Never for a crisis, an off-topic message, a
-  message that may show risk or a grief note sent from the app; greetings and thanks get none.
+  does Agent 3 search them (search_library always runs; Agent 3 writes the words). Never for a
+  crisis, an off-topic message, a message that may show risk or a grief note sent from the app;
+  greetings and thanks get none.
 - Search: published lessons, by meaning (Gemini embeddings) and keywords; the best 3 that are
-  relevant enough; the user's own conditions rank a little higher; at most 2 searches.
-- Reply: lessons in its own words plus Gemini's own knowledge, citing each lesson used as [1].
-  Agent 4 checks citations; code keeps only lessons the search returned, ends the reply with
-  "From the Held Library", and returns them as `sources` (run, stream done, message metadata).
+  relevant enough; with two topics, each is ranked on its own (best 2 each, the user's own
+  conditions first); at most 2 searches.
+- Reply: lessons in its own words plus Gemini's own knowledge; it marks each lesson used as [1].
+  Agent 4 checks the marks; code keeps only lessons the search returned (at most 5), returns them
+  as `sources` (run, stream done, message metadata) for the app's lesson cards, and removes the
+  marks from the text (LIBRARY_CITATION_MARKERS=true keeps them).
 
 5. HOW CONTEXT MEMORY WORKS
 ---------------------------
@@ -103,5 +106,5 @@ As of 2026-12-10
 8. STILL TO DO
 --------------
 - Clinician review of crisis replies; support lines for other countries.
-- App (Flutter): show `sources` as lesson cards (then LIBRARY_SOURCES_IN_REPLY=false); show stream error events with Retry; a "What Held remembers" screen; app lock.
+- App (Flutter): lesson cards are built (set LIBRARY_SOURCES_IN_REPLY=false on the server); show stream error events with Retry; a "What Held remembers" screen; app lock.
 - Rotate the credentials shared during testing; add per-user rate limiting; a full-text index.
